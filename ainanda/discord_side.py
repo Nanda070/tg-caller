@@ -7,6 +7,7 @@ and dropped on role / channel / member updates.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import logging
 import re
@@ -27,6 +28,38 @@ log = logging.getLogger("ainanda")
 
 VIEW_TTL_S = 600
 MAX_LEN = 2000
+IMAGE_TYPES = {"image/png": "image/png", "image/jpeg": "image/jpeg", "image/jpg": "image/jpeg",
+               "image/gif": "image/gif", "image/webp": "image/webp"}
+IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+IMAGE_MAX_BYTES = 3_700_000   # the API takes 5 MB of base64 per image
+IMAGES_PER_MESSAGE = 4
+
+
+def image_type(a) -> str:
+    """The API media type of an attachment that is a picture the model can look at, else ''."""
+    ct = (getattr(a, "content_type", "") or "").split(";")[0].strip().lower()
+    if ct in IMAGE_TYPES:
+        return IMAGE_TYPES[ct]
+    return IMAGE_EXT.get(Path(getattr(a, "filename", "") or "").suffix.lower(), "")
+
+
+async def image_blocks(attachments) -> list[dict]:
+    """The message's pictures as API image blocks (base64), at most IMAGES_PER_MESSAGE, none over the size cap."""
+    out = []
+    for a in attachments or []:
+        mt = image_type(a)
+        if not mt or (getattr(a, "size", 0) or 0) > IMAGE_MAX_BYTES:
+            continue
+        try:
+            data = await a.read()
+        except (discord.HTTPException, discord.NotFound) as e:
+            log.warning("image %s not read: %s", getattr(a, "filename", "?"), e)
+            continue
+        out.append({"type": "image", "source": {"type": "base64", "media_type": mt,
+                                                "data": base64.b64encode(data).decode()}})
+        if len(out) >= IMAGES_PER_MESSAGE:
+            break
+    return out
 
 
 def render_extras(m) -> str:
@@ -209,10 +242,11 @@ class DiscordSide:
         text = (m.content or "").replace(f"<@{bot_id}>", "").replace(f"<@!{bot_id}>", "").strip()
         log.info("discord <- %s in %s: %r", m.author.display_name, cid, preview(text))
         extra = render_extras(m)
+        images = await image_blocks(m.attachments) if self.s.see_images else []
         await self.engine.incoming(Msg("discord", cid, str(m.id), str(m.author.id), m.author.display_name,
                                        (text + extra).strip() if extra else text,
                                        author_is_bot=m.author.bot, reply_to=str(ref.message_id) if ref and ref.message_id else "",
-                                       direct=is_dm or inc.mentions_bot or reply_to_bot))
+                                       direct=is_dm or inc.mentions_bot or reply_to_bot, images=images))
 
     # ---------- Platform interface ----------
     async def _channel(self, chat_id: str):
@@ -327,6 +361,20 @@ class DiscordSide:
         more = str(msgs[limit - 1].id) if len(msgs) > limit else ""
         msgs = list(reversed(msgs[:limit]))
         return [self._line(m) for m in msgs], self.chat_label(str(ch.id)), more
+
+    async def images(self, ref: str, message_id: str, current: str = "") -> tuple[list[dict], str]:
+        """(image blocks, line describing the message) of one message, for the view_image tool."""
+        try:
+            ch = await self._resolve(ref or current, False)
+        except LookupError as e:
+            return [], str(e)
+        if not self._readable(ch, current):
+            raise PermissionError("not a dev-server channel")
+        try:
+            m = await ch.fetch_message(int(message_id))
+        except (ValueError, discord.NotFound):
+            return [], f"no message {message_id} in {self.chat_label(str(ch.id))}"
+        return await image_blocks(m.attachments), self._line(m)
 
     async def since(self, chat_id: str, after: str | None, limit: int = 60) -> list[dict]:
         """Messages after `after` (oldest first) for the periodic look at a channel."""

@@ -56,6 +56,7 @@ class Msg:
     reply_to: str = ""          # id of the message this one replies to
     attachments: int = 0
     direct: bool = True         # mention / reply to the bot / DM (False: channel without requireMention)
+    images: list[dict] = field(default_factory=list)  # API image blocks of the message's pictures
 
 
 @dataclass
@@ -147,7 +148,8 @@ class Engine:
                         state=persona.state_block(self.hub, sorted(self.s.projects), source=last.platform,
                                                   chat_id=last.chat_id),
                         direct=any(m.direct for m in batch), chat_id=last.chat_id,
-                        said=list(self._said[last.chat_id]))
+                        said=list(self._said[last.chat_id]),
+                        images=[(f"{m.author_name} #{m.message_id}", b) for m in batch for b in m.images])
             self._handled.extend(m.message_id for m in batch)
             t0 = time.time()
             typing = p.typing(last.chat_id) if self.s.typing else contextlib.nullcontext()

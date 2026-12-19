@@ -61,6 +61,7 @@ class Turn:
     mode: str = "reply"            # reply | sweep (nobody asked: the bot's own look at the channel)
     chat_id: str = ""
     said: list[str] = field(default_factory=list)   # the bot's own last lines in this chat (no repeats)
+    images: list[tuple[str, dict]] = field(default_factory=list)  # (whose message, API image block) of the new lines
 
 
 @dataclass
@@ -269,6 +270,8 @@ class ChatBrain:
             return Decision(skipped="budget")
         model = self.s.chat_model
         first = [{"type": "text", "text": self.render(t), "cache_control": {"type": "ephemeral"}}]
+        for label, block in t.images:
+            first += [{"type": "text", "text": lang.t("chat.render.image", label=label)}, block]
         messages: list[dict] = [{"role": "user", "content": first}]
         kwargs = dict(model=model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text()),
                       messages=messages, tools=self.tools(), **model_params(model, self.s.chat_effort))
@@ -331,7 +334,8 @@ class ChatBrain:
                     else:
                         d.tools_used.append(b.name)
                         out = await self.skills.run(b.name, b.input or {}, source=t.source, chat_id=t.chat_id)
-                    results.append({"type": "tool_result", "tool_use_id": b.id, "content": out[:12000]})
+                    results.append({"type": "tool_result", "tool_use_id": b.id,
+                                    "content": out if isinstance(out, list) else out[:12000]})
                 if steps >= self.s.max_tool_steps:
                     results.append({"type": "text", "text": lang.t("chat.last_step")})
                 messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]

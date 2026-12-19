@@ -8,6 +8,7 @@ chat_model = "claude-sonnet-5-5"   # Discord / Telegram text brain (adaptive thi
 voice_model = "claude-haiku-5-5"   # phone calls: speed first (used by tgcall-serve through ainanda-serve)
 chat_effort = "low"               # low = fastest first token; medium/high think longer
 max_tool_steps = 3                # read-tool rounds per turn (sessions, history, memory) before it must answer
+see_images = true                 # the chat model looks at pictures in Discord messages (and view_image for older ones)
 # What the bot may search with memory_lookup (people, rules, decisions). Lines that look like secrets are dropped.
 memory_paths = ["C:/Users/YOU/.claude/projects/YOUR-PROJECT/memory",   # files, folders of *.md or globs
                 "C:/path/to/my-app/docs/*/ai/ledger.md"]                # decision ledgers

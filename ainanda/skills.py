@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("ainanda")
 
-READ_TOOLS = ("sessions_status", "read_channel", "read_thread", "memory_lookup")
+READ_TOOLS = ("sessions_status", "read_channel", "read_thread", "memory_lookup", "view_image")
 
 
 def tool_defs() -> list[dict]:
@@ -48,6 +48,14 @@ def tool_defs() -> list[dict]:
                 "required": ["thread"], "additionalProperties": False},
         },
         {
+            "name": "view_image",
+            "description": lang.t("skills.image_desc"),
+            "input_schema": {"type": "object", "properties": {
+                "message_id": {"type": "string", "description": lang.t("skills.image_message")},
+                "channel": {"type": "string", "description": lang.t("skills.read_channel")}},
+                "required": ["message_id"], "additionalProperties": False},
+        },
+        {
             "name": "memory_lookup",
             "description": lang.t("skills.memory_desc"),
             "input_schema": {"type": "object", "properties": {
@@ -73,7 +81,7 @@ class Skills:
         self.platforms = platforms
         self.memory = memory or Memory(s.memory_paths)
 
-    async def run(self, name: str, inp: dict, *, source: str = "", chat_id: str = "") -> str:
+    async def run(self, name: str, inp: dict, *, source: str = "", chat_id: str = "") -> str | list:
         try:
             if name == "sessions_status":
                 return self.sessions_status(str(inp.get("project") or ""))
@@ -83,6 +91,9 @@ class Skills:
             if name == "read_thread":
                 return await self.read(str(inp.get("thread") or ""), inp.get("limit") or 30, None,
                                        source=source, chat_id=chat_id, thread=True)
+            if name == "view_image":
+                return await self.view_image(str(inp.get("message_id") or "").strip().lstrip("#"),
+                                             str(inp.get("channel") or ""), source=source, chat_id=chat_id)
             if name == "memory_lookup":
                 q = str(inp.get("query") or "")
                 return self.memory.lookup(q) or lang.t("skills.memory_none", query=q)
@@ -142,6 +153,21 @@ class Skills:
             st = lang.t("skills.r_sent")
         return (f"  {r.id} [{r.kind}] {lang.t('skills.from')} {r.author_name}, {_age(now - r.created)} "
                 f"{lang.t('skills.ago')}: {preview(r.summary.replace(chr(10), ' '), 110)} -> {st}")
+
+    # ---------- pictures ----------
+    async def view_image(self, message_id: str, channel: str, *, source: str, chat_id: str) -> str | list:
+        """The pictures of one Discord message as image blocks (a tool_result may carry them)."""
+        d = self.platforms.get("discord")
+        if d is None or not hasattr(d, "images") or not self.s.see_images:
+            return lang.t("skills.no_discord")
+        here = channel in ("", "here", "this", "current")
+        ref = chat_id if here and source == "discord" else channel
+        if not ref:
+            return lang.t("skills.no_discord")
+        blocks, line = await d.images(ref, message_id, current=chat_id if source == "discord" else "")
+        if not blocks:
+            return lang.t("skills.image_none", line=preview(line, 200))
+        return [{"type": "text", "text": lang.t("skills.image_header", line=preview(line, 200))}] + blocks
 
     # ---------- history ----------
     async def read(self, ref: str, limit, before: str | None, *, source: str, chat_id: str, thread: bool = False) -> str:

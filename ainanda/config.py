@@ -50,6 +50,7 @@ class Settings:
     debounce_s: float = 2.0
     daily_call_cap: int = 600
     typing: bool = True
+    see_images: bool = True                 # pictures in Discord messages go to the chat model (base64), view_image tool
     owner_id: str = ""
     bot_id: str = ""
     gate_channel: str = ""
@@ -117,7 +118,7 @@ def load_settings(path: Path | None = None) -> Settings:
     if "model" in a and "chat_model" not in a:
         s.chat_model = str(a["model"])  # old key
     for k in ("chat_model", "voice_model", "chat_effort", "max_tool_steps", "sweep_interval_s", "nudge_after_s",
-              "max_nudges", "max_tokens", "history_messages", "debounce_s", "daily_call_cap", "typing", "owner_id", "bot_id",
+              "max_nudges", "max_tokens", "history_messages", "debounce_s", "daily_call_cap", "typing", "see_images", "owner_id", "bot_id",
               "gate_channel", "default_project", "anthropic_env", "discord_env", "access_file", "agent_md"):
         if k in a:
             setattr(s, k, type(getattr(s, k))(a[k]))

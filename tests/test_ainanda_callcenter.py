@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 
 from ainanda.chat import Budget, ChatBrain
 from ainanda.config import load_settings
-from ainanda.discord_side import render
+from ainanda.discord_side import image_blocks, render
 from ainanda.engine import Engine, Msg
 from ainanda.hub import Hub
 from ainanda.knowledge import Knowledge
@@ -417,6 +417,52 @@ class SkillsAndMemory(Base):
 
     def test_clean(self):
         self.assertEqual(clean("a\napi_key: sk-ant-xyz123456\nb\npassword = hunter2hunter"), "a\nb")
+
+
+IMG = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGk="}}
+
+
+class Pictures(Base):
+    async def test_new_message_pictures_go_to_the_model(self):
+        e = self.engine([("say", "timeout to dl2")])
+        await e.incoming(self.msg("what is this error?", mid="555", images=[IMG]))
+        await self.settle()
+        first = self.ai.calls[0]["messages"][0]["content"]
+        self.assertEqual(first[0]["cache_control"], {"type": "ephemeral"})
+        self.assertIn("alex #555", first[1]["text"])
+        self.assertEqual(first[2], IMG)
+
+    async def test_view_image_returns_image_blocks(self):
+        async def images(ref, message_id, current=""):
+            self.seen = (ref, message_id, current)
+            return [IMG], "[18:00] mark: look #777"
+        self.disc.images = images
+        e = self.engine([("tool", ("view_image", {"message_id": "#777"}))], [("say", "quests in activities")])
+        await e.incoming(self.msg("what is on mark's screenshot?"))
+        await self.settle()
+        self.assertEqual(self.seen, (GEN, "777", GEN))
+        result = self.ai.calls[1]["messages"][2]["content"][0]
+        self.assertEqual(result["type"], "tool_result")
+        self.assertEqual(result["content"][0]["type"], "text")
+        self.assertEqual(result["content"][1], IMG)
+
+    async def test_view_image_off_when_disabled(self):
+        self.s.see_images = False
+        self.disc.images = None
+        self.engine()
+        out = await self.skills.run("view_image", {"message_id": "1"}, source="discord", chat_id=GEN)
+        self.assertIsInstance(out, str)
+
+    async def test_image_blocks_keep_only_small_pictures(self):
+        class A:
+            def __init__(self, name, ct, size):
+                self.filename, self.content_type, self.size = name, ct, size
+            async def read(self):
+                return b"hi"
+        out = await image_blocks([A("a.png", "image/png", 10), A("log.txt", "text/plain", 10),
+                                  A("big.jpg", "image/jpeg", 10_000_000), A("b.JPG", None, 10)])
+        self.assertEqual([b["source"]["media_type"] for b in out], ["image/png", "image/jpeg"])
+        self.assertEqual(out[0]["source"]["data"], "aGk=")
 
 
 class Config(unittest.TestCase):
