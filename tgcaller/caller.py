@@ -21,8 +21,8 @@ async def resolve_target(app, target: str) -> int:
         user = await app.get_users(target)
     except Exception as e:  # noqa: BLE001
         raise CallError(
-            f"Не нашёл @{target} / cannot resolve @{target}: {type(e).__name__}. "
-            "Добавь главный аккаунт в контакты второго или напиши ему первым."
+            f"Cannot resolve @{target}: {type(e).__name__}. "
+            "Add the main account to the second account's contacts, or write to it first."
         ) from e
     return user.id
 
@@ -48,32 +48,32 @@ async def place_call(app, user_id: int, audio: Path, audio_len: float, timeout: 
 
     await calls.start()
     try:
-        log.info("Звоню / calling (timeout %ss)...", timeout)
+        log.info("Calling (timeout %ss)...", timeout)
         try:
             await calls.play(user_id, MediaStream(str(audio)), CallConfig(timeout=timeout))
         except TimedOutAnswer:
-            log.info("Не ответили / no answer")
+            log.info("No answer")
             return EXIT_NO_ANSWER
         except CallDeclined:
-            log.info("Звонок отклонён / call declined")
+            log.info("Call declined")
             return EXIT_NO_ANSWER
         except Exception as e:  # noqa: BLE001
-            raise CallError(f"Ошибка звонка / call failed: {type(e).__name__}: {e}") from e
+            raise CallError(f"Call failed: {type(e).__name__}: {e}") from e
 
-        log.info("Ответили, говорю ~%.0f c / answered, speaking", audio_len)
+        log.info("Answered, speaking for ~%.0f s", audio_len)
         waiters = [asyncio.create_task(ended.wait()), asyncio.create_task(hung_up.wait())]
         done, pending = await asyncio.wait(waiters, timeout=audio_len + 15, return_when=asyncio.FIRST_COMPLETED)
         for t in pending:
             t.cancel()
         if hung_up.is_set():
-            log.info("Собеседник положил трубку / callee hung up")
+            log.info("Callee hung up")
         else:
             await asyncio.sleep(1.0)  # let the tail of the audio play out
             try:
                 await calls.leave_call(user_id)
             except Exception as e:  # noqa: BLE001
                 log.warning("leave_call: %s", type(e).__name__)
-        log.info("Звонок завершён / call finished")
+        log.info("Call finished")
         return EXIT_OK
     finally:
         try:

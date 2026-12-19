@@ -41,15 +41,15 @@ async def stop_service() -> int:
 
     ctl = await Control.discover()
     if not ctl:
-        print("сервис не запущен / not running")
+        print("not running")
         return EXIT_OK
     await ctl.request("POST", "/shutdown", {}, timeout=5)
     for _ in range(100):
         await asyncio.sleep(0.2)
         if read_serve_info() is None or not await Control.discover():
-            print("сервис остановлен / stopped")
+            print("stopped")
             return EXIT_OK
-    print("сервис не остановился за 20 с / did not stop in 20 s")
+    print("did not stop in 20 s")
     return EXIT_ERROR
 
 
@@ -83,20 +83,20 @@ async def run_service(verbose: bool = False, resident: bool | None = None) -> in
     if resident is not None:
         cfg.stt_resident = resident
     if not (ROOT / f"{SESSION_NAME}.session").exists():
-        log.error("Нет входа. Сначала: uv run tgcall-login")
+        log.error("Not logged in. Run: uv run tgcall-login")
         return EXIT_NOT_LOGGED_IN
     if await Control.discover():
-        log.error("Сервис уже запущен / service already running")
+        log.error("Service already running")
         return EXIT_ERROR
     install_loop_handler()
     svc = Service(cfg, PyTgBackend(cfg), brain_factory=_ainanda_brain(cfg, log))
     try:
         await svc.start()
     except Exception as e:  # noqa: BLE001
-        log.error("Не удалось подключиться (сессия занята?): %s", type(e).__name__)
+        log.error("Could not connect (session in use?): %s", type(e).__name__)
         return EXIT_NOT_LOGGED_IN
     runner, port, _ = await start_api(svc)
-    log.info("API на 127.0.0.1:%d (порт и токен в run/serve.json)", port)
+    log.info("API on 127.0.0.1:%d (port and token in run/serve.json)", port)
     stop = svc.stop_event
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -114,12 +114,12 @@ async def run_service(verbose: bool = False, resident: bool | None = None) -> in
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="tgcall-serve", description="Постоянный сервис звонков / persistent call service")
-    p.add_argument("--install-autostart", action="store_true", help="запуск при входе в Windows (Планировщик заданий)")
+    p = argparse.ArgumentParser(prog="tgcall-serve", description="Persistent call service")
+    p.add_argument("--install-autostart", action="store_true", help="start at Windows login (Task Scheduler)")
     p.add_argument("--uninstall-autostart", action="store_true")
-    p.add_argument("--resident", action="store_true", help="модели всегда в памяти (быстрый первый ответ)")
-    p.add_argument("--lazy", action="store_true", help="модели грузятся при звонке и выгружаются после")
-    p.add_argument("--stop", action="store_true", help="остановить запущенный сервис")
+    p.add_argument("--resident", action="store_true", help="keep models in memory (fast first reply)")
+    p.add_argument("--lazy", action="store_true", help="load models at call start and unload them after")
+    p.add_argument("--stop", action="store_true", help="stop the running service")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
     if a.stop:

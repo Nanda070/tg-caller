@@ -162,7 +162,7 @@ class BargeDetector:
 
     Stricter than the segmenter: a higher level (min_rms, or `floor_mult` x the noise floor learned by the
     segmenter) and `min_s` of voiced frames within the last `window_s` (speech has consonant/syllable dips, so
-    "стоп" triggers after ~0.15-0.25 s), while a click, a cough or a breath does not. A short "угу" may trigger
+    "stop" triggers after ~0.15-0.25 s), while a click, a cough or a breath does not. A short "uh-huh" may trigger
     it: the service then resumes the reply once the transcript turns out to be just that.
     Keeps the last `ring_s` of audio so the interrupting words are not lost.
     """

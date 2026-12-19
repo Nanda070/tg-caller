@@ -12,14 +12,11 @@ import sys
 from .config import ConfigError, load_config, make_client
 
 INFO = """\
-=== Вход вторым аккаунтом / Login with the SECOND account ===
-RU: Сейчас Pyrogram спросит номер телефона ВТОРОГО аккаунта (в формате +7...),
-    потом код из Telegram и, если включено, облачный пароль (2FA).
-    Всё вводишь ты сам, здесь. Скрипт ничего не сохраняет, кроме tgcaller.session.
-    Файл tgcaller.session = доступ к аккаунту. Никому не отправляй, в git не клади.
-EN: Pyrogram will ask for the SECOND account's phone number (+countrycode...),
-    then the login code and the 2FA password if set. You type them here.
-    Nothing is stored except tgcaller.session (full account access: keep it private).
+=== Login with the SECOND account ===
+Pyrogram will ask for the phone number of the SECOND account (international format, +...),
+then the code from Telegram and, if enabled, the cloud password (2FA).
+You type everything yourself, here. The script stores nothing except tgcaller.session.
+The file tgcaller.session = access to the account. Never send it to anyone, never commit it.
 """
 
 
@@ -27,15 +24,15 @@ async def _run() -> int:
     try:
         cfg = load_config()
     except ConfigError as e:
-        print(e, "\nЗаполни .env (см. README) / fill .env first (see README).")
+        print(e, "\nFill .env first (see README).")
         return 4
     print(INFO)
     app = make_client(cfg)
     app.hide_password = True
     await app.start()  # interactive prompts happen inside Pyrogram
     me = await app.get_me()
-    print(f"\nГотово / Logged in as: {me.first_name} (@{me.username or 'без username'})")
-    print("Проверь, что это ВТОРОЙ аккаунт / Make sure this is the SECOND account.")
+    print(f"\nLogged in as: {me.first_name} (@{me.username or 'no username'})")
+    print("Make sure this is the SECOND account.")
     await app.stop()
     return 0
 

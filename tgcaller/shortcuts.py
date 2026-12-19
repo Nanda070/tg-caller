@@ -1,8 +1,9 @@
 """`uv run tgcall-shortcuts --install`: Start menu + desktop shortcuts to switch the call service on and off.
 
-    "Звонки - включить"   pythonw -m tgcaller.serve --resident   (hidden, models stay loaded: fast first reply)
-    "Звонки - выключить"  pythonw -m tgcaller.serve --stop       (POST /shutdown, waits until it is gone)
+    "Calls - on"   pythonw -m tgcaller.serve --resident   (hidden, models stay loaded: fast first reply)
+    "Calls - off"  pythonw -m tgcaller.serve --stop       (POST /shutdown, waits until it is gone)
 
+The shortcut names and descriptions come from the language pack (keys `shortcuts.*`).
 (":" is not allowed in Windows file names, hence " - ".) No autostart: the service runs only when switched on.
 Shortcuts are made with the WScript.Shell COM object through PowerShell; paths go in as environment variables,
 never pasted into the script text. Without --install it only prints what it would create.
@@ -14,13 +15,15 @@ import os
 import subprocess
 import sys
 
+from . import lang
 from .config import ROOT
 from .serve import _pythonw
 
-SHORTCUTS = [
-    ("Звонки - включить", "-m tgcaller.serve --resident", "Включить сервис звонков (модели в памяти)", "imageres.dll,101"),
-    ("Звонки - выключить", "-m tgcaller.serve --stop", "Выключить сервис звонков", "imageres.dll,100"),
-]
+def shortcuts() -> list[tuple[str, str, str, str]]:
+    return [
+        (lang.t("shortcuts.on"), "-m tgcaller.serve --resident", lang.t("shortcuts.on_desc"), "imageres.dll,101"),
+        (lang.t("shortcuts.off"), "-m tgcaller.serve --stop", lang.t("shortcuts.off_desc"), "imageres.dll,100"),
+    ]
 
 _PS_MAKE = r"""
 $ErrorActionPreference = 'Stop'
@@ -57,33 +60,33 @@ def _ps(script: str, env: dict) -> int:
 
 def install() -> int:
     code = 0
-    for name, args, desc, icon in SHORTCUTS:
+    for name, args, desc, icon in shortcuts():
         code |= _ps(_PS_MAKE, {"TGC_NAME": name, "TGC_TARGET": _pythonw(), "TGC_ARGS": args, "TGC_DIR": str(ROOT),
                                "TGC_DESC": desc, "TGC_ICON": icon})
     if code == 0:
-        print("Готово. Если раньше ставил автозапуск: uv run tgcall-serve --uninstall-autostart")
+        print("Done. If you installed autostart earlier: uv run tgcall-serve --uninstall-autostart")
     return code
 
 
 def uninstall() -> int:
     code = 0
-    for name, *_ in SHORTCUTS:
+    for name, *_ in shortcuts():
         code |= _ps(_PS_REMOVE, {"TGC_NAME": name})
     return code
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="tgcall-shortcuts", description="Ярлыки «Звонки - включить/выключить»")
-    p.add_argument("--install", action="store_true", help="создать ярлыки в меню Пуск и на рабочем столе")
-    p.add_argument("--uninstall", action="store_true", help="убрать ярлыки")
+    p = argparse.ArgumentParser(prog="tgcall-shortcuts", description="Start menu / desktop shortcuts that switch the call service on and off")
+    p.add_argument("--install", action="store_true", help="create the shortcuts in the Start menu and on the desktop")
+    p.add_argument("--uninstall", action="store_true", help="remove the shortcuts")
     a = p.parse_args()
     if a.install:
         sys.exit(install())
     if a.uninstall:
         sys.exit(uninstall())
-    for name, args, desc, _ in SHORTCUTS:
-        print(f"{name}: {_pythonw()} {args}   (в {ROOT})")
-    print("Создать: --install, убрать: --uninstall")
+    for name, args, desc, _ in shortcuts():
+        print(f"{name}: {_pythonw()} {args}   (in {ROOT})")
+    print("Create: --install, remove: --uninstall")
 
 
 if __name__ == "__main__":

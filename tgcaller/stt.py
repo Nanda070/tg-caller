@@ -16,12 +16,12 @@ import time
 
 import numpy as np
 
+from . import lang
+
 log = logging.getLogger("tgcall")
 
-PROMPT = ("Разговор по-русски, технические термины по-английски: Claude, GitHub, Python, Discord, "
-          "Telegram, commit, pull request, deploy, build, bug, фикс, ветка.")
-# typical Whisper hallucinations on near-silence
-JUNK = ("субтитры", "продолжение следует", "спасибо за просмотр", "редактор субтитров", "корректор")
+# language, initial prompt and typical Whisper hallucinations on near-silence come from the language pack
+# (keys stt.language, stt.prompt, stt.junk; see tgcaller/lang.py)
 
 # short names -> onnx-asr model names / HF repos
 ONNX_ALIASES = {
@@ -33,7 +33,7 @@ ONNX_ALIASES = {
 def clean(text: str) -> str:
     text = " ".join(text.split()).strip()
     low = text.lower()
-    if not any(ch.isalnum() for ch in text) or any(j in low for j in JUNK):
+    if not any(ch.isalnum() for ch in text) or any(j in low for j in lang.lst("stt.junk")):
         return ""
     return text
 
@@ -79,8 +79,8 @@ class Transcriber:
     def transcribe(self, audio: np.ndarray) -> str:
         self.load()
         with self._run_lock:
-            segs, _ = self._model.transcribe(audio, language="ru", beam_size=1, condition_on_previous_text=False,
-                                             initial_prompt=PROMPT, vad_filter=False, temperature=0.0)
+            segs, _ = self._model.transcribe(audio, language=lang.t("stt.language"), beam_size=1, condition_on_previous_text=False,
+                                             initial_prompt=lang.t("stt.prompt"), vad_filter=False, temperature=0.0)
             text = " ".join(s.text.strip() for s in segs)
         return clean(text)
 
@@ -144,7 +144,7 @@ class OnnxTranscriber:
             except Exception as e:  # noqa: BLE001
                 if self.device == "cpu":
                     raise
-                log.warning("STT на GPU не поднялся (%s: %s), беру CPU / GPU STT failed, using CPU",
+                log.warning("GPU STT failed (%s: %s), using CPU",
                             type(e).__name__, str(e)[:120])
                 self._model = self._open("cpu")
                 self.active_device = "cpu"
@@ -165,7 +165,7 @@ class OnnxTranscriber:
         gc.collect()
 
     def _recognize(self, audio: np.ndarray) -> str:
-        kw = {"language": "ru"} if "whisper" in self.model_name else {}
+        kw = {"language": lang.t("stt.language")} if "whisper" in self.model_name else {}
         with self._run_lock:
             r = self._model.recognize(np.ascontiguousarray(audio, dtype=np.float32), sample_rate=16000, **kw)
         return r if isinstance(r, str) else getattr(r, "text", str(r))
@@ -207,7 +207,7 @@ class FallbackTranscriber:
         except Exception as e:  # noqa: BLE001
             if self.cur is not self.primary:
                 raise
-            log.error("STT %s не загрузился (%s: %s), беру faster-whisper / falling back",
+            log.error("STT %s failed to load (%s: %s), falling back to faster-whisper",
                       self.primary.name, type(e).__name__, str(e)[:160])
             self.cur = self._make_fallback()
             self.cur.load()

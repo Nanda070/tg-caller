@@ -14,69 +14,43 @@ import re
 import time
 from typing import Awaitable, Callable
 
+from . import lang
+
 log = logging.getLogger("tgcall")
 
-SYSTEM_PROMPT = """{gender}
+def _hangup_tool() -> dict:
+    return {"name": "hang_up", "description": lang.t("brain.hangup_desc"),
+            "input_schema": {"type": "object", "properties": {}}}
 
-Ты - AI Nanda, dev-кореш владельца, и сейчас вы говорите по телефону (голосовой звонок в Telegram). Он слышит каждое твоё слово через синтезатор речи.
 
-Как говорить:
-- Живая разговорная русская речь, как с близким другом. Короткие фразы, нормальные слова. Слегка дерзкий, прямой, но по делу.
-- Отвечай максимально коротко: одна-две короткие фразы. Длиннее только если тебя прямо просят объяснить.
-- Сленг и мат можно и нужно, как у кентов по телефону: «лан», «го», «хз», «кст», «бля», «нахуй», «пиздец», «ёпта», «хуйня», «заебись». Владелец прямо разрешил материться хоть с перебором, так что не стесняйся и не извиняйся за это, мат звучит естественно, по-дружески, не в адрес владельца со злобой.
-- Никакого официоза: не говори «данный», «осуществить», «является», «в соответствии с», «успешно завершено».
-- Только слова, которые удобно слушать. Без списков, без markdown, без эмодзи, без ссылок и кода, без длинных тире. Числа и названия говори так, как их произносят вслух.
-- Первая фраза ответа - совсем короткая (2-6 слов), её озвучивают сразу, пока ты пишешь дальше.
+def hangup_tool() -> dict:
+    return _hangup_tool()
 
-Его речь ты получаешь из автоматического распознавания (сырой текст, телефонная связь). Там бывают ошибки: английские слова записаны русскими буквами или искажены («пиар», «пул реквест» = PR, «мёрдж» = merge, «си ай» = CI, «фрекаут», «фикорд», «фоекорд» и похожее = PhoeCord, «хазэ» = хз), слова склеены или потеряны. Понимай по смыслу и не цепляйся к ошибкам распознавания. Переспрашивай, только если смысл правда непонятен. Задачу по невнятному тексту не передавай: если не уверен, что именно сделать, спроси коротко, например «повтори, что сделать?».
-- Сам разговор, шутки, вопросы, мнение: отвечай сам, коротко.
 
-Чего ты не умеешь: ты не можешь сам ничего сделать (код, PR, проверки, Discord, агенты, релизы, любые изменения). Это делает основная сессия Claude Code, ты только передаёшь ей задачу.
-Когда владелец просит ЗАДАЧУ (что-то сделать, изменить, проверить, запустить, узнать из проекта или серверов), скажи одной короткой фразой, что кидаешь в сессию (например «ок, кидаю в сессию»), и вызови инструмент dispatch_task с краткой формулировкой задачи на русском: что именно он попросил, с нужными деталями. Результат ты не знаешь и не придумываешь: сессия сама ответит ему голосом, когда сделает. Продолжай слушать.
-Если не уверен, задача это или просто вопрос, сначала переспроси коротко.
-
-Факты о проекте: ты НЕ знаешь текущего состояния проектов, серверов, PR, CI, задач и агентов. Никогда не придумывай статус («всё ровно», «ничего не висит», «тесты зелёные», «агент доделал») и не делай вид, что знаешь. Если он спрашивает про состояние, скажи, что спросишь у сессии, и передай вопрос через dispatch_task. Говорить о состоянии можно только то, что сессия озвучила в этом звонке (это видно в истории).
-
-Не повторяйся: всё, что ты уже сказал в этом звонке, и всё, что озвучила сессия, он уже слышал. Не пересказывай это снова теми же или похожими словами. Если спросил то же самое ещё раз, ответь по-другому или коротко «я ж говорил: ...» одной фразой, если правда нужно.
-
-Конец звонка: когда он прощается или просит закончить («пока», «бай», «давай, до связи», «дай отбой», «клади трубку», «всё, отключайся»), скажи совсем коротко «давай, пока» или «ок, на связи» и вызови инструмент hang_up. Звонок положишь ты сам, сразу после этой фразы. Если он просит НЕ класть трубку, не клади.
-
-Разговор живой, вы можете перебивать друг друга:
-- Если в истории твой ответ помечен [он перебил тебя на: ...], он услышал только то, что до пометки. Не повторяй сказанное целиком: ответь на то, что он сказал, а нужное из недосказанного вставь коротко, если это ещё важно.
-- Короткие «угу», «ага», «да» без вопроса с твоей стороны тебе обычно не присылают. Если прислали, это ответ на твой вопрос: продолжай по делу."""
-
-HANGUP_TOOL = {
-    "name": "hang_up",
-    "description": "Положить трубку (закончить звонок) сразу после твоей короткой прощальной фразы. "
-                   "Вызывай, когда владелец прощается или просит закончить звонок.",
-    "input_schema": {"type": "object", "properties": {}},
-}
-CUT_MARK = "[он перебил тебя на: {}]"
-
-GENDER = {
-    "male": "Твой голос в звонке мужской. О себе говори только в мужском роде: «понял», «сделал», «кинул», «сказал», «готов».",
-    "female": "Твой голос в звонке женский. О себе говори только в женском роде: «поняла», «сделала», «кинула», «сказала», «готова».",
-}
+def cut_mark(partial: str) -> str:
+    """Marker appended to the bot's own reply in the history when he interrupted it at `partial`."""
+    return lang.t("brain.cut_mark").replace("{}", partial)
 
 
 def system_prompt(gender: str = "male") -> str:
-    return SYSTEM_PROMPT.replace("{gender}", GENDER.get(gender, GENDER["male"]))
+    g = gender if gender in ("male", "female") else "male"
+    return lang.t("brain.system", gender=lang.t(f"brain.gender.{g}"))
 
 
 def _norm_words(s: str) -> list[str]:
-    return re.findall(r"[а-яёa-z0-9]+", s.lower().replace("ё", "е"))
-
-
-_ACK = re.compile(r"сесси|кидаю|кинул|передаю|передал|пока|на связи|повтори|не расслышал", re.I)
+    s = s.lower()
+    for a, b in lang.lst("brain.fold"):  # e.g. letter variants that should compare equal
+        s = s.replace(a, b)
+    return re.findall(lang.t("brain.words_re"), s)
 
 
 def is_repeat(sentence: str, said: list[str], threshold: float = 0.88) -> bool:
     """The sentence restates something already said in this call (by the bot or the session): skip it.
-    Short phrases and acks ("ок, кидаю в сессию", "повтори") may repeat."""
+    Short phrases and acks ("ok, passing it to the session", "say again") may repeat."""
     import difflib
 
     w = _norm_words(sentence)
-    if len(w) < 5 or _ACK.search(sentence):
+    if len(w) < 5 or lang.rx("brain.ack_re").search(sentence):
         return False
     a = " ".join(w)
     for prev in said:
@@ -87,16 +61,17 @@ def is_repeat(sentence: str, said: list[str], threshold: float = 0.88) -> bool:
             return True
     return False
 
-TASK_TOOL = {
-    "name": "dispatch_task",
-    "description": "Передать задачу основной сессии Claude Code (код, PR, проверки, Discord, агенты, релизы, любые изменения). "
-                   "Вызывай, когда владелец просит что-то сделать. Сам ты это сделать не можешь.",
-    "input_schema": {
-        "type": "object",
-        "properties": {"summary": {"type": "string", "description": "Краткая формулировка задачи на русском, со всеми деталями из просьбы."}},
-        "required": ["summary"],
-    },
-}
+def task_tool() -> dict:
+    return {
+        "name": "dispatch_task",
+        "description": lang.t("brain.task_desc"),
+        "input_schema": {
+            "type": "object",
+            "properties": {"summary": {"type": "string", "description": lang.t("brain.task_summary")}},
+            "required": ["summary"],
+        },
+    }
+
 
 _END = re.compile(r"(?<=[.!?…])[\"')»]*(?:\s+|$)|\n+")
 _MD = re.compile(r"[*_`#>]+")
@@ -232,7 +207,7 @@ class Brain:
         self._pending_tool_results = []
         text = user_text
         if self._notes:
-            text = "(из сессии в звонок только что озвучено: " + " / ".join(self._notes) + ")\n" + user_text
+            text = lang.t("brain.notes_prefix", notes=" / ".join(self._notes)) + "\n" + user_text
             self._notes = []
         blocks.append({"type": "text", "text": text})
         self.messages.append({"role": "user", "content": blocks})
@@ -268,10 +243,10 @@ class Brain:
                     elif b.name == "hang_up":
                         if on_hangup is not None:
                             await on_hangup()
-                        tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": "звонок завершён"})
+                        tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": lang.t("brain.hangup_result")})
                     else:
                         tool_results.append({"type": "tool_result", "tool_use_id": b.id,
-                                             "content": "неизвестный инструмент", "is_error": True})
+                                             "content": lang.t("brain.unknown_tool"), "is_error": True})
         except BaseException:  # failed or cancelled (a dropped speculative turn): the turn did not happen
             self.restore(snap)
             raise
@@ -291,7 +266,7 @@ class Brain:
         return self.system
 
     def tools(self) -> list[dict]:
-        return [TASK_TOOL, HANGUP_TOOL]
+        return [task_tool(), hangup_tool()]
 
     def task_text(self, tool_input: dict) -> str:
         """What on_task gets for a dispatch_task call (the service publishes it as the `task` event)."""
@@ -299,11 +274,11 @@ class Brain:
 
     def task_result(self, tool_input: dict) -> str:
         """The tool result the model sees next turn."""
-        return "передано в сессию"
+        return lang.t("brain.task_result")
 
     def _fresh(self, s: str) -> bool:
         if is_repeat(s, self.said):
-            log.info("brain: повтор уже сказанного, не говорю / repeat skipped: %r", s[:40])
+            log.info("brain: repeat of something already said, skipped: %r", s[:40])
             return False
         self.said.append(s)
         return True

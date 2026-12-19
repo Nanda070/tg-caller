@@ -18,7 +18,8 @@ from . import tts
 from .backend import ANSWERED, DECLINED, NO_ANSWER, Backend
 from .config import (EXIT_ERROR, EXIT_NO_ANSWER, EXIT_OK, REC_CHANNELS, REC_RATE, RUN_DIR, STATE_FILE, Config,
                      preview)
-from .brain import CUT_MARK, Brain
+from . import lang
+from .brain import Brain, cut_mark
 from .stt import make_service_transcriber
 from .turntaking import goodbye, is_filler, is_stop, looks_unfinished, normalize, speech_chunks
 from .vad import FRAME_MS, BargeDetector, Segmenter
@@ -26,10 +27,6 @@ from .vad import FRAME_MS, BargeDetector, Segmenter
 log = logging.getLogger("tgcall")
 
 FALLBACK_VOICE = "edge:ru-RU-DmitryNeural"
-GREETING = "Слушаю"
-FILLER = "Секунду"
-BACKCHANNEL = "Угу."
-LOADING = "Щас, секунду."
 FILLER_AFTER_S = 6.0
 BUSY_NOTE_COOLDOWN_S = 60.0
 
@@ -102,8 +99,8 @@ class Item:
 @dataclass
 class Cut:
     """The owner started talking over the bot. Soft: the current sentence is finished naturally, the rest of the
-    reply is stashed until we know what he said. Hard (long speech over it, or "стоп"/"подожди"): playback stops
-    at once. A lone "угу"/noise -> resume (a hard-cut sentence is replayed); real words -> drop the rest, and his
+    reply is stashed until we know what he said. Hard (long speech over it, or "stop"/"wait"): playback stops
+    at once. A lone "uh-huh"/noise -> resume (a hard-cut sentence is replayed); real words -> drop the rest, and his
     words (also those said while the bot talked) are answered."""
     turn: Turn | None
     stash: list
@@ -112,7 +109,7 @@ class Cut:
     task: asyncio.Task | None = None
     playing: "Item | None" = None  # the sentence that was playing when he started (soft: it plays to the end)
     hard: bool = False
-    stop_word: bool = False  # he said "стоп"/"подожди": never resume this reply
+    stop_word: bool = False  # he said "stop"/"wait": never resume this reply
     words: bool = False  # the quick transcript of his barge-in has real words: never resume
     checked_at: float = 0.0  # last quick transcript of the barge window
     soft_task: asyncio.Task | None = None  # soft cut: stop anyway after barge_soft_max_s
@@ -158,7 +155,7 @@ class Session:
     carry: list = field(default_factory=list)  # his earlier words not answered yet (merged / monologue pieces)
     carry_task: asyncio.Task | None = None
     last_reply: str = ""
-    bc_utt: int = -1  # utterance where the backchannel "угу" was played
+    bc_utt: int = -1  # utterance where the backchannel "uh-huh" was played
     last_voice: float = 0.0  # last time his voice was heard (segmenter in speech, not quiet)
     loading_said: bool = False
     transcribing: bool = False
@@ -207,7 +204,7 @@ class Service:
             b = self.brain_factory()
             t0 = time.time()
             await b.client.models.retrieve(self.cfg.brain_model)
-            log.info("fast mode: API соединение прогрето за %.1fs, модель %s / warmed", time.time() - t0, self.cfg.brain_model)
+            log.info("fast mode: API connection warmed in %.1fs, model %s", time.time() - t0, self.cfg.brain_model)
         except Exception as e:  # noqa: BLE001
             log.warning("fast mode warm-up failed: %s", type(e).__name__)
 
@@ -220,7 +217,7 @@ class Service:
             asyncio.create_task(self._load_stt())
         if self.fast:
             asyncio.create_task(self._warm_brain())
-        log.info("сервис готов / service ready (busy=%s)", self.busy)
+        log.info("service ready (busy=%s)", self.busy)
 
     async def stop(self) -> None:
         if self.call:
@@ -233,22 +230,22 @@ class Service:
         return self.cfg.stt_resident or self.warm
 
     async def _prewarm(self) -> None:
-        phrases = ((GREETING, 0.5), (FILLER, 0.1), (BACKCHANNEL, 0.02), (LOADING, 0.1))
+        phrases = ((lang.t("service.greeting"), 0.5), (lang.t("service.filler"), 0.1), (lang.t("service.backchannel"), 0.02), (lang.t("service.loading"), 0.1))
         if not self.resident and all(tts.phrase_cached(t, self.cfg.voice, ld) for t, ld in phrases):
-            log.info("лёгкий режим: модели загрузятся при звонке / lazy models")
+            log.info("lazy models: they load when a call starts")
             return
         try:
             dt = await tts.warm(self.cfg.voice)
-            log.info("голос %s загружен за %.1fs / TTS voice loaded", self.cfg.voice, dt)
+            log.info("TTS voice %s loaded in %.1fs", self.cfg.voice, dt)
         except Exception as e:  # noqa: BLE001
-            log.warning("голос %s не загрузился (%s: %s), беру edge-tts / local TTS failed, using edge-tts",
+            log.warning("local TTS voice %s failed (%s: %s), using edge-tts",
                         self.cfg.voice, type(e).__name__, str(e)[:120])
             self.cfg.voice = FALLBACK_VOICE
         try:
-            await tts.phrase(GREETING, self.cfg.voice, lead=0.5)
-            await tts.phrase(FILLER, self.cfg.voice, lead=0.1)
-            await tts.phrase(BACKCHANNEL, self.cfg.voice, lead=0.02)
-            await tts.phrase(LOADING, self.cfg.voice, lead=0.1)
+            await tts.phrase(lang.t("service.greeting"), self.cfg.voice, lead=0.5)
+            await tts.phrase(lang.t("service.filler"), self.cfg.voice, lead=0.1)
+            await tts.phrase(lang.t("service.backchannel"), self.cfg.voice, lead=0.02)
+            await tts.phrase(lang.t("service.loading"), self.cfg.voice, lead=0.1)
         except Exception as e:  # noqa: BLE001
             log.warning("prewarm TTS failed: %s", type(e).__name__)
         if not self.resident and not self.call:
@@ -269,7 +266,7 @@ class Service:
             t0 = time.time()
             await tts.warm(self.cfg.voice)
             if time.time() - t0 > 0.2:
-                log.info("голос загружен за %.1fs / TTS loaded", time.time() - t0)
+                log.info("TTS loaded in %.1fs", time.time() - t0)
         except Exception as e:  # noqa: BLE001
             log.warning("TTS load failed: %s", type(e).__name__)
 
@@ -289,7 +286,7 @@ class Service:
                 await self._models_ready()
                 await asyncio.to_thread(self.tr.unload)
                 await asyncio.to_thread(tts.unload_all)
-                log.info("модели выгружены (лёгкий режим) / models unloaded")
+                log.info("models unloaded (lazy mode)")
                 self.hub.publish("models", loaded=False)
 
         self._unload_task = asyncio.get_event_loop().create_task(go())
@@ -345,7 +342,7 @@ class Service:
         self._save_state()
         if self.busy and not was and not self.call:  # gaming: give the VRAM back
             asyncio.get_event_loop().run_in_executor(None, self.tr.unload)
-            log.info("busy: STT выгружен / STT unloaded")
+            log.info("busy: STT unloaded")
         elif not self.busy and was and self.resident:
             asyncio.get_event_loop().create_task(self._load_stt())
         self.hub.publish("busy", on=self.busy)
@@ -374,7 +371,7 @@ class Service:
         if cut is not None:
             if (not cut.hard and c.now is not None and c.now is cut.playing
                     and seg.voiced * FRAME_MS / 1000 >= self.cfg.barge_hard_s):
-                self._hard_stop(c, "долго говорит поверх")
+                self._hard_stop(c, "long speech over the bot")
             # what is he saying over us? quick transcripts every ~0.3 s from 0.3 s of voice: stop words stop
             # the bot at once, any real words mean "don't resume"
             if (seg.voiced * FRAME_MS / 1000 >= 0.3 and time.time() - cut.checked_at >= 0.3
@@ -395,7 +392,7 @@ class Service:
                 self._drop_early(c)  # the owner kept talking: that early transcript / speculative turn is stale
                 e = None
             if e is None and seg.quiet_s >= early_s:
-                # while the bot talks a short "стоп" must be heard too: transcribe from 0.12 s of voice
+                # while the bot talks a short "stop" must be heard too: transcribe from 0.12 s of voice
                 snap = seg.snapshot(self._barge_frames if c.now is not None else None)
                 if snap is not None:
                     c.early = Early(key)
@@ -466,7 +463,7 @@ class Service:
             e.turn.task = asyncio.create_task(self._turn(c, e.turn))
 
     def _skip_filler(self, c: Session, text: str) -> bool:
-        """A lone "угу"/"ага" is not answered, unless it answers our question."""
+        """A lone "uh-huh"/"yeah" is not answered, unless it answers our question."""
         return is_filler(text) and not c.last_reply.rstrip().endswith("?")
 
     # ---- barge-in: he talks over the bot ----
@@ -488,7 +485,7 @@ class Service:
         cut.task = asyncio.get_event_loop().create_task(self._cut_watch(c, cut))
         if cut.playing is not None and self.cfg.barge_soft_max_s > 0:
             cut.soft_task = asyncio.get_event_loop().create_task(self._soft_deadline(c, cut))
-        log.info("ОН ЗАГОВОРИЛ: договариваю кусок (%r) и слушаю, ещё %d в запасе / barge-in (soft)",
+        log.info("barge-in (soft): finishing the chunk (%r) and listening, %d more in stock",
                  preview(it.text if it and not before_play else "", 30), len(stash))
         self.hub.publish("barge_in", call_id=c.id, mode="soft")
 
@@ -506,7 +503,7 @@ class Service:
             c.cut_ev.set()
             c.speaking = False
             asyncio.get_event_loop().create_task(self._stop_audio(c, t0))
-        log.info("ЗАТКНУЛСЯ сразу (%s) / barge-in (hard)", why)
+        log.info("barge-in (hard): stopped at once (%s)", why)
         self.hub.publish("barge_in", call_id=c.id, mode="hard", why=why)
 
     async def _stop_audio(self, c: Session, t0: float) -> None:
@@ -515,15 +512,14 @@ class Service:
         except Exception as e:  # noqa: BLE001
             log.warning("stop playback failed: %s", type(e).__name__)
         ms = (time.time() - t0) * 1000
-        log.info("перебил: звук остановлен за %.0f мс после срабатывания (+%.2f с его речи до срабатывания) / "
-                 "barge-in stop latency", ms, self.cfg.barge_min_s)
+        log.info("barge-in: audio stopped %.0f ms after the trigger (+%.2f s of his speech before it)", ms, self.cfg.barge_min_s)
         self.hub.publish("barge_latency", call_id=c.id, stop_ms=round(ms), detect_s=self.cfg.barge_min_s)
 
     async def _soft_deadline(self, c: Session, cut: Cut) -> None:
         """Soft cut: the current chunk may finish, but never longer than barge_soft_max_s after he started."""
         await asyncio.sleep(self.cfg.barge_soft_max_s)
         if c.pending_cut is cut and not cut.hard and c.now is not None and c.now is cut.playing:
-            self._hard_stop(c, "кусок длинный, он говорит")
+            self._hard_stop(c, "long chunk, he is talking")
 
     async def _barge_check(self, c: Session, cut: Cut, audio) -> None:
         try:
@@ -538,12 +534,12 @@ class Service:
             self._hard_stop(c, f"«{preview(text, 20)}»")
         if not is_filler(text):
             if not cut.words:
-                log.info("поверх бота слова: %r, продолжать не буду / words over the bot", preview(text, 30))
+                log.info("words over the bot: %r, not resuming", preview(text, 30))
             cut.words = True
 
     async def _cut_watch(self, c: Session, cut: Cut) -> None:
         """Nothing came of it: pure noise/breath (no words) and he is quiet >= barge_resume_s -> go on speaking.
-        Words (or "стоп") but no phrase came out of it -> stay quiet and listen."""
+        Words (or "stop") but no phrase came out of it -> stay quiet and listen."""
         await asyncio.sleep(0.2)
         while c.pending_cut is cut and not c.ended.is_set():
             quiet = time.time() - c.last_voice >= self.cfg.barge_resume_s
@@ -551,7 +547,7 @@ class Service:
                 if cut.stop_word or cut.words:
                     self._drop_cut(c, cut)
                 else:
-                    self._resume(c, cut, "шум, без слов")
+                    self._resume(c, cut, "noise, no words")
                 return
             await asyncio.sleep(0.05)
 
@@ -568,7 +564,7 @@ class Service:
             cut.turn.cut = False
         for it in cut.stash:
             c.say_q.put_nowait(it)
-        log.info("перебил, но это %s: продолжаю ответ / barge-in resumed", why)
+        log.info("barge-in but it was %s: resuming the reply", why)
         self.hub.publish("barge_resumed", call_id=c.id, why=why)
 
     def _drop_cut(self, c: Session, cut: Cut) -> None:
@@ -589,7 +585,7 @@ class Service:
         heard = " ".join(t.spoken)
         if cut.playing is not None and not cut.hard and cut.playing.turn is t and cut.playing.text not in t.spoken:
             heard = f"{heard} {cut.playing.text}".strip()  # still playing to its end: he hears it
-        mark = CUT_MARK.format(cut.partial) if cut.partial else "[он заговорил, остаток ответа ты не сказал]"
+        mark = cut_mark(cut.partial) if cut.partial else lang.t("brain.cut_unsaid")
         t.cut_text = f"{heard} {mark}".strip()
         t.hangup = False
         t.cut = False
@@ -616,7 +612,7 @@ class Service:
         if c.active is a:
             c.active = None
         self._arm_carry(c)
-        log.info("он продолжил фразу до ответа: ответ отменён, фразы склеятся / merged into the next phrase")
+        log.info("he went on before the reply: reply cancelled, phrases merged")
         self.hub.publish("merged", call_id=c.id)
 
     def _purge_queue(self, c: Session, turn: Turn) -> None:
@@ -648,13 +644,13 @@ class Service:
         c.carry_task = asyncio.get_event_loop().create_task(go())
 
     async def _backchannel(self, c: Session) -> None:
-        """A long monologue: a quiet "угу" in his pause, we keep listening (no speaking state, no cut)."""
+        """A long monologue: a quiet "uh-huh" in his pause, we keep listening (no speaking state, no cut)."""
         try:
-            wav, _ = await tts.phrase(BACKCHANNEL, self.cfg.voice, lead=0.02)
+            wav, _ = await tts.phrase(lang.t("service.backchannel"), self.cfg.voice, lead=0.02)
             if c.ended.is_set() or c.now is not None:
                 return
             await self.be.play(c.uid, wav)
-            log.info("поддакнул «угу» в длинном монологе / backchannel")
+            log.info("backchannel in a long monologue")
             self.hub.publish("backchannel", call_id=c.id)
         except Exception as e:  # noqa: BLE001
             log.debug("backchannel failed: %s", type(e).__name__)
@@ -663,7 +659,7 @@ class Service:
         """Owner's text message to the 2nd account -> `tg_text` event (AI Nanda answers it). Others: ignored."""
         if uid != self.target_id:
             return
-        log.info("текст от владельца / owner text: %r", preview(text))
+        log.info("owner text: %r", preview(text))
         self.hub.publish("tg_text", message_id=message_id, text=text[:4000])
 
     def _on_stream_end(self, uid: int) -> None:
@@ -678,7 +674,7 @@ class Service:
 
     async def _on_incoming(self, uid: int) -> None:
         if uid != self.target_id:  # strangers: decline silently, leak nothing
-            log.info("входящий от чужого: отклонён / incoming from non-target declined")
+            log.info("incoming call from a non-target declined")
             await self.be.decline(uid, busy=False)
             self.hub.publish("incoming_declined", reason="not_target")
             return
@@ -688,17 +684,17 @@ class Service:
             if self.busy and self.busy_notify and time.time() - self._last_busy_note > BUSY_NOTE_COOLDOWN_S:
                 self._last_busy_note = time.time()
                 try:
-                    await self.be.send_text(uid, self.cfg.busy_text)
+                    await self.be.send_text(uid, self.cfg.busy_text or lang.t("service.busy_text"))
                 except Exception as e:  # noqa: BLE001
                     log.warning("busy note failed: %s", type(e).__name__)
             return
         c = self._new_session(uid, "incoming")
         self.call = c
         self._models_up()
-        log.info("входящий принят / incoming accepted, call %s", c.id)
+        log.info("incoming call accepted, call %s", c.id)
         self.hub.publish("call_started", call_id=c.id, direction="incoming")
         try:
-            greet, _ = await tts.phrase(GREETING, self.cfg.voice, lead=0.5)
+            greet, _ = await tts.phrase(lang.t("service.greeting"), self.cfg.voice, lead=0.5)
             await self.be.accept_call(uid, greet)
             await self.be.start_record(uid)
         except Exception as e:  # noqa: BLE001
@@ -736,13 +732,13 @@ class Service:
             if not c.loading_said:  # light mode, first phrase of the call: models still loading
                 c.loading_said = True
                 try:
-                    wav, _ = await tts.phrase(LOADING, self.cfg.voice, lead=0.1)
-                    c.say_q.put_nowait(Item("file", wav, 0.0, LOADING))
+                    wav, _ = await tts.phrase(lang.t("service.loading"), self.cfg.voice, lead=0.1)
+                    c.say_q.put_nowait(Item("file", wav, 0.0, lang.t("service.loading")))
                 except Exception:  # noqa: BLE001
                     pass
             t_l = time.time()
             await self._models_ready()
-            log.info("ждал загрузки моделей %.1fs / waited for models", time.time() - t_l)
+            log.info("waited %.1fs for models", time.time() - t_l)
         t0 = time.time()
         e = c.early if c.early and c.early.key == key else None
         text, how = None, "full"
@@ -776,13 +772,13 @@ class Service:
         if not text or c.ended.is_set():
             drop_spec()
             if cut is not None:
-                self._resume(c, cut, "не речь")
+                self._resume(c, cut, "not speech")
             return
         filler = is_filler(text)
         if cut is not None and (cut.stop_word or is_stop(text)) and len(text.split()) <= 3:
             drop_spec()
-            self._drop_cut(c, cut)  # a bare "стоп"/"подожди": shut up and listen, nothing to answer
-            log.info("«%s»: замолчал и слушаю / stopped, listening", preview(text, 20))
+            self._drop_cut(c, cut)  # a bare "stop"/"wait": shut up and listen, nothing to answer
+            log.info("\"%s\": stopped, listening", preview(text, 20))
             self.hub.publish("transcript", call_id=c.id, seq=c.seq, text=text, stop=True)
             return
         if cut is not None:
@@ -795,7 +791,7 @@ class Service:
         if cutmax:  # a long monologue was cut at max_utt_s: keep it, answer when he stops
             drop_spec()
             c.carry.append(text)
-            log.info("длинный монолог: кусок %.0f с сохранён, жду конца / monologue piece kept", len(utt) / 16000)
+            log.info("long monologue: %.0f s piece kept, waiting for the end", len(utt) / 16000)
             self.hub.publish("transcript", call_id=c.id, seq=c.seq, text=text, partial=True)
             self._arm_carry(c)
             return
@@ -807,12 +803,11 @@ class Service:
             if c.carry_task:
                 c.carry_task.cancel()
         unfinished = quiet >= self.cfg.eot_unfinished_s - 0.01 and self._adaptive
-        log.info("распознано (%.1fs аудио, %s, пауза %.2fs%s, готово через %.2fs после конца речи, %.2fs работы)"
-                 " / transcribed", len(utt) / 16000, how, quiet, ", фраза выглядела незаконченной" if unfinished else "",
+        log.info("transcribed (%.1fs audio, %s, pause %.2fs%s, ready %.2fs after end of speech, %.2fs of work)", len(utt) / 16000, how, quiet, ", phrase looked unfinished" if unfinished else "",
                  time.time() - t_end, time.time() - t0)
         if c.brain and filler and not had_carry and self._skip_filler(c, text):
             drop_spec()
-            log.info("«%s»: просто поддакивание, не отвечаю / filler, no reply", preview(text, 20))
+            log.info("\"%s\": just a filler, no reply", preview(text, 20))
             self.hub.publish("transcript", call_id=c.id, seq=c.seq, text=text, filler=True)
             return
         self._submit(c, text, (t_end, t_utt), spec, quiet=quiet)
@@ -840,7 +835,7 @@ class Service:
                     turn.seq = seq
                     turn.hangup = turn.hangup or bye
                     c.lat_mark = marks
-                    log.info("brain: спекулятивный ответ подтверждён / speculative turn committed")
+                    log.info("brain: speculative turn committed")
                     self._commit(c, turn)
                 else:
                     if turn is not None and turn.task is not None:
@@ -852,7 +847,7 @@ class Service:
                     c.lat_mark = marks
                     turn.task = asyncio.create_task(self._turn(c, turn))
                 if bye:
-                    log.info("прощание / goodbye: %r, положу трубку после ответа", preview(text, 40))
+                    log.info("goodbye: %r, hanging up after the reply", preview(text, 40))
                 await asyncio.gather(turn.task, return_exceptions=True)
             finally:
                 c.brain_busy = False
@@ -884,7 +879,7 @@ class Service:
                 c.brain.add_exchange(turn.text, turn.cut_text)
                 c.brain.said += turn.spoken
             elif not turn.committed:
-                log.info("brain: спекулятивный ответ отменён / speculative turn dropped")
+                log.info("brain: speculative turn dropped")
             turn.streaming = False
             turn.drained.set()
             raise
@@ -892,14 +887,14 @@ class Service:
             log.warning("brain failed: %s", type(e).__name__)
             await turn.gate.wait()
             self.hub.publish("error", call_id=c.id, message=f"brain failed: {type(e).__name__}")
-            self._enqueue_sentence(c, "Хм, у меня глюкнуло, повтори.", turn)
+            self._enqueue_sentence(c, lang.t("brain.glitch"), turn)
             turn.streaming = False
             self._check_drained(c, turn)
             return
         turn.streaming = False
         self._check_drained(c, turn)
         ft = c.brain.last_first_token_s
-        log.info("brain: первый токен %.2fs / first token, ответ %d симв.", ft or -1, len(turn.reply))
+        log.info("brain: first token %.2fs, reply %d chars", ft or -1, len(turn.reply))
         if turn.reply:
             self.hub.publish("reply", call_id=c.id, seq=turn.seq, text=turn.reply)
             if turn.cut_text is None:
@@ -907,7 +902,7 @@ class Service:
         if turn.hangup:
             await turn.drained.wait()
             if turn.hangup and turn.cut_text is None and not turn.merged and not c.ended.is_set():
-                log.info("кладу трубку после прощания / hanging up after goodbye")
+                log.info("hanging up after goodbye")
                 await asyncio.sleep(0.3)
                 asyncio.get_event_loop().create_task(self._end(c, "bot_hangup"))
 
@@ -929,7 +924,7 @@ class Service:
                 c.active = None
 
     def _publish_task(self, c: Session, seq: int, summary: str) -> None:
-        log.info("задача в сессию / task for session: %r", preview(summary))
+        log.info("task for the session: %r", preview(summary))
         self.hub.publish("task", call_id=c.id, seq=seq, summary=summary)
 
     def _enqueue_sentence(self, c: Session, text: str, turn: Turn | None = None) -> None:
@@ -944,9 +939,9 @@ class Service:
             except Exception as e:  # noqa: BLE001
                 if self.cfg.voice == FALLBACK_VOICE:
                     raise
-                log.warning("TTS %s failed (%s), edge-tts для этой фразы", self.cfg.voice, type(e).__name__)
+                log.warning("TTS %s failed (%s), edge-tts for this phrase", self.cfg.voice, type(e).__name__)
                 r = await tts.speech_file(text, FALLBACK_VOICE)
-            log.info("tts готов за %.2fs / tts ready: %r", time.time() - t0, preview(text, 30))
+            log.info("tts ready in %.2fs: %r", time.time() - t0, preview(text, 30))
             return r
 
         for chunk in speech_chunks(text) or [text]:  # clause-size pieces: the bot can stop between them
@@ -967,8 +962,8 @@ class Service:
             await asyncio.sleep(FILLER_AFTER_S)
             if c.ended.is_set() or c.speaking or not c.say_q.empty():
                 return
-            wav, _ = await tts.phrase(FILLER, self.cfg.voice, lead=0.1)
-            c.say_q.put_nowait(Item("file", wav, 0.0, FILLER))
+            wav, _ = await tts.phrase(lang.t("service.filler"), self.cfg.voice, lead=0.1)
+            c.say_q.put_nowait(Item("file", wav, 0.0, lang.t("service.filler")))
 
         c.filler_task = asyncio.create_task(go())
 
@@ -1005,7 +1000,7 @@ class Service:
                     now = time.time()
                     lat, lat_det = now - c.lat_mark[0], now - c.lat_mark[1]
                     c.lat_mark = None
-                    log.info("ЗАДЕРЖКА конец речи -> первый звук: %.2fs (от срабатывания паузы %.2fs) / latency",
+                    log.info("LATENCY end of speech -> first sound: %.2fs (from pause trigger %.2fs)",
                              lat, lat_det)
                     self.hub.publish("latency", call_id=c.id, seconds=round(lat, 2))
                 await self.be.play(c.uid, path)
@@ -1043,20 +1038,20 @@ class Service:
     async def say(self, text: str) -> dict:
         c = self.call
         if not c or c.ended.is_set():
-            raise ApiError(409, "нет активного звонка / no active call")
+            raise ApiError(409, "no active call")
         if c.filler_task:
             c.filler_task.cancel()
         self._enqueue_sentence(c, text)
         if c.brain:
             c.brain.note(text)
         self.hub.publish("say_queued", call_id=c.id, chars=len(text))
-        log.info("в очередь на озвучку / queued: %r", preview(text))
+        log.info("queued for speech: %r", preview(text))
         return {"ok": True, "call_id": c.id, "queued": c.say_q.qsize()}
 
     async def hangup(self, reason: str = "api") -> dict:
         c = self.call
         if not c:
-            raise ApiError(409, "нет активного звонка / no active call")
+            raise ApiError(409, "no active call")
         await self._end(c, reason)
         return {"ok": True, "call_id": c.id}
 
@@ -1075,7 +1070,7 @@ class Service:
         if self.call is c:
             self.call = None
         dur = round(time.time() - c.started, 1)
-        log.info("звонок завершён / call ended: %s (%ss)", reason, dur)
+        log.info("call ended: %s (%ss)", reason, dur)
         self.hub.publish("call_ended", call_id=c.id, reason=reason, duration_s=dur, utterances=c.seq)
         c.early = None
         if self.call is None:
@@ -1088,9 +1083,9 @@ class Service:
     async def start_call(self, text: str, *, repeat: int = 1, voice: str | None = None, timeout: int = 30,
                          listen: bool = False, wait: bool = False) -> dict:
         if self.target_id is None:
-            raise ApiError(503, "сервис ещё стартует / service not ready")
+            raise ApiError(503, "service not ready")
         if self._call_lock.locked() or self.call:
-            raise ApiError(409, "уже идёт звонок / a call is already active")
+            raise ApiError(409, "a call is already active")
         fut: asyncio.Future = asyncio.get_event_loop().create_future()
         task = asyncio.create_task(self._outgoing(text, repeat, voice or self.cfg.voice, timeout, listen, fut))
         first = await fut
@@ -1113,7 +1108,7 @@ class Service:
                 if listen:
                     self._models_up()
                 self.hub.publish("call_started", call_id=c.id, direction="outgoing")
-                log.info("звоню / calling (timeout %ss) call %s", timeout, c.id)
+                log.info("calling (timeout %ss) call %s", timeout, c.id)
                 res = await self.be.place_call(self.target_id, wav, timeout)
                 if res != ANSWERED:
                     await self._end(c, res)
@@ -1144,7 +1139,7 @@ class Service:
 
     async def send_message(self, text: str) -> dict:
         if self.target_id is None:
-            raise ApiError(503, "сервис ещё стартует / service not ready")
+            raise ApiError(503, "service not ready")
         await self.be.send_text(self.target_id, text)
         return {"ok": True}
 

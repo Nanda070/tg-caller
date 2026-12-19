@@ -71,7 +71,7 @@ async def synthesize(text: str, voice: str, out: Path, rate: str | None = None, 
     await edge_tts.Communicate(text, edge_voice(voice), rate=rate or rate_for(voice),
                                pitch=pitch or _style["pitch"]).save(str(out))
     if not out.exists() or out.stat().st_size == 0:
-        raise RuntimeError("edge-tts вернул пустой файл / empty TTS output")
+        raise RuntimeError("empty edge-tts output")
     return out
 
 
@@ -83,7 +83,7 @@ async def render(text: str, voice: str, stem: str, lead: float = LEAD_S) -> tupl
         return path, await asyncio.to_thread(duration, path)
     pcm, sr = await asyncio.to_thread(eng.render, speakable(text))
     if len(pcm) == 0:
-        raise RuntimeError("TTS вернул пустой звук / empty TTS output")
+        raise RuntimeError("empty TTS output")
     path = voices.write_wav(TMP_DIR / f"{stem}.wav", pcm, sr, lead_s=lead)
     return path, lead + len(pcm) / sr
 
@@ -152,7 +152,7 @@ def unload_all() -> None:
 
 
 async def phrase(text: str, voice: str, lead: float = 0.4) -> tuple[Path, float]:
-    """Cached short phrase ("Слушаю", "секунду"): generated once per voice, kept on disk."""
+    """Cached short phrase ("Listening", "one sec"): generated once per voice, kept on disk."""
     final = _phrase_path(text, voice, lead)
     key = final.stem[len("keep_"):]
     if not final.exists():

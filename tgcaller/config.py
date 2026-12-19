@@ -45,24 +45,24 @@ class Config:
     #                            false = light: load when a call starts, unload unload_after_s after it
     unload_after_s: float = 90.0
     early_stt_s: float = 0.2  # pause length that triggers an early transcript (+ speculative brain); 0 = off
-    busy_text: str = "Занят, напишу позже"
+    busy_text: str = ""  # empty = the language pack text (service.busy_text)
     busy_notify: bool = False
     tts_rate: str = "+0%"
     tts_pitch: str = "+0Hz"
     tts_rates: dict = field(default_factory=dict)  # per-voice rate: {"silero:eugene": "-5%"} ([tts_rates] table)
     silence_s: float = 1.1  # end of turn after a finished-looking phrase (the transcript decides, see eot_*)
-    eot_unfinished_s: float = 1.9  # end of turn when the phrase looks cut mid-thought ("и", "что", "типа", ",")
+    eot_unfinished_s: float = 1.9  # end of turn when the phrase looks cut mid-thought ("and", "that", "like", ",")
     max_utt_s: float = 30.0  # longer monologue is cut into pieces, but answered only when he really stops
     min_rms: float = 350.0
     barge_in: bool = True  # he can interrupt the bot: his voice stops the playback
     barge_min_s: float = 0.12  # voice (within 0.4 s) he needs over the bot before it stops; clicks are shorter
     barge_min_rms: float = 500.0  # level for that (a bit above min_rms)
-    barge_hard_s: float = 1.0  # he talks this long over the bot (or says "стоп"/"нет, нет"): it stops mid-word
+    barge_hard_s: float = 1.0  # he talks this long over the bot (or says "stop"/"no, no"): it stops mid-word
     barge_soft_max_s: float = 0.7  # after he starts, the current chunk may play on at most this long
-    barge_resume_s: float = 1.0  # stopped by noise or a lone "угу": the bot goes on after this pause
-    backchannel_after_s: float = 25.0  # a monologue this long: a quiet "угу" in his next short pause; 0 = never
+    barge_resume_s: float = 1.0  # stopped by noise or a lone "uh-huh": the bot goes on after this pause
+    backchannel_after_s: float = 25.0  # a monologue this long: a quiet "uh-huh" in his next short pause; 0 = never
     persona_gender: str = "auto"  # how the bot speaks of itself: auto (from the voice) | male | female
-    hangup_on_goodbye: bool = True  # "пока" / "дай отбой": short goodbye, then the bot hangs up
+    hangup_on_goodbye: bool = True  # "bye" / "hang up": short goodbye, then the bot hangs up
     fast_mode: bool = False  # True only when ANTHROPIC_API_KEY is set (and FAST_MODE is not off)
     brain_model: str = "claude-haiku-5-5"
     brain_max_tokens: int = 220
@@ -139,7 +139,7 @@ def _num(v: str, name: str) -> float:
     try:
         return float(v)
     except ValueError:
-        raise ConfigError(f"{name} должен быть числом / must be a number")
+        raise ConfigError(f"{name} must be a number")
 
 
 def _bool(v: str) -> bool:
@@ -157,9 +157,9 @@ def load_config(need_api: bool = True) -> Config:
     fast_off = _pick(fs, "fast_mode", "auto").lower() in ("0", "false", "no", "off")
     missing = [k for k, v in (("TG_API_ID", api_id), ("TG_API_HASH", api_hash), ("TG_TARGET", target)) if not v]
     if need_api and missing:
-        raise ConfigError("В .env не заполнено / missing in .env: " + ", ".join(missing))
+        raise ConfigError("missing in .env: " + ", ".join(missing))
     if api_id and not api_id.isdigit():
-        raise ConfigError("TG_API_ID должен быть числом / must be a number")
+        raise ConfigError("TG_API_ID must be a number")
     return Config(
         int(api_id or 0), api_hash, target.lstrip("@") if target else "", voice,
         whisper_model=_pick(fs, "whisper_model", "small"),
@@ -191,7 +191,7 @@ def load_config(need_api: bool = True) -> Config:
         brain_model=_pick(fs, "brain_model", "claude-haiku-5-5"),
         brain_max_tokens=int(_num(_pick(fs, "brain_max_tokens", "220"), "BRAIN_MAX_TOKENS")),
         brain_history=int(_num(_pick(fs, "brain_history", "24"), "BRAIN_HISTORY")),
-        busy_text=os.getenv("BUSY_TEXT", "").strip() or "Занят, напишу позже",
+        busy_text=os.getenv("BUSY_TEXT", "").strip(),
         busy_notify=os.getenv("BUSY_NOTIFY", "").strip().lower() in ("1", "true", "yes"),
     )
 

@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _defaults: dict = {}
 _pack: dict | None = None
 _pack_path: str | None = None
+_pending: str | None = None  # configured path, read on first lookup
 _rx_cache: dict = {}
 
 
@@ -62,15 +63,24 @@ def _read(path: Path) -> dict:
 
 def configure(path: str | os.PathLike | None) -> None:
     """Load the pack at `path` (file or directory; relative paths are against the repo root). None = defaults only."""
-    global _pack, _pack_path
+    global _pack, _pack_path, _pending
     _rx_cache.clear()
+    _pack = None
     if not path:
-        _pack, _pack_path = {}, ""
+        _pending, _pack_path = "", ""
         return
     p = Path(path)
     if not p.is_absolute():
         p = ROOT / p
-    _pack, _pack_path = _read(p), str(p)
+    _pending, _pack_path = str(p), str(p)
+
+
+def _load() -> None:
+    """Read the pack lazily, after every module has registered its defaults (tables stay whole)."""
+    global _pack
+    from . import lang_defaults  # noqa: F401  (registers the call-service defaults)
+
+    _pack = _read(Path(_pending)) if _pending else {}
 
 
 def _autoconfigure() -> None:
@@ -87,7 +97,9 @@ def _autoconfigure() -> None:
 
 def _get(key: str):
     if _pack is None:
-        _autoconfigure()
+        if _pending is None:
+            _autoconfigure()
+        _load()
     if key in _pack:  # type: ignore[operator]
         return _pack[key]  # type: ignore[index]
     if key in _defaults:
@@ -97,7 +109,7 @@ def _get(key: str):
 
 def active_pack() -> str:
     """Path of the loaded pack ('' = built-in English defaults)."""
-    if _pack is None:
+    if _pack is None and _pending is None:
         _autoconfigure()
     return _pack_path or ""
 
@@ -107,6 +119,11 @@ def t(key: str, **kw) -> str:
     for k, v in kw.items():
         s = s.replace("{" + k + "}", str(v))
     return s
+
+
+def get_bool(key: str) -> bool:
+    v = _get(key)
+    return v if isinstance(v, bool) else str(v).strip().lower() not in ("0", "false", "no", "off", "")
 
 
 def lst(key: str) -> list:

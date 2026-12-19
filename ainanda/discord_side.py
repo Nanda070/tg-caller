@@ -189,7 +189,7 @@ class DiscordSide:
         ch = await self._channel(chat_id)
         parent = str(getattr(ch, "parent_id", "") or "")
         if chat_id in self.s.public_channels or parent in self.s.public_channels:
-            raise PermissionError("public public community channel: C-Nanda does not post there (Sans' area)")
+            raise PermissionError("public community channel: C-Nanda does not post there (Sans' area)")
         return ch
 
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:

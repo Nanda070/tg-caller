@@ -56,5 +56,5 @@ def patched_dir(model: str, quantization: str | None = None) -> Path:
                         n += 1
         onnx.save(m, str(dst / f.name))
     marker.write_text(str(n), encoding="utf-8")
-    log.info("DirectML: модель %s пропатчена (%d Reshape allowzero) / patched for DirectML", model, n)
+    log.info("DirectML: model %s patched (%d Reshape allowzero)", model, n)
     return dst

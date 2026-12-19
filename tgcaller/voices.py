@@ -1,6 +1,6 @@
 """Local (free, offline) Russian TTS engines behind one interface.
 
-    eng = get_engine("silero:eugene"); eng.load(); pcm, sr = eng.synth("Привет!")   # int16 mono
+    eng = get_engine("silero:eugene"); eng.load(); pcm, sr = eng.synth("Hello!")   # int16 mono
 
 Voice spec is "engine:voice" (one config line, tts_voice in config.toml):
     silero:<speaker>   Silero ru, newest model on disk (v5_6_ru: questions/exclamations intonation, homographs;
@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import lang
 from .config import ROOT
 
 log = logging.getLogger("tgcall")
@@ -86,7 +87,7 @@ _acc_lock = threading.Lock()
 
 
 def accentor():
-    """silero-stress (free, local, ~40 ms a phrase): 'замок' -> 'зам+ок' by context, for models that need marks."""
+    """silero-stress (free, local, ~40 ms a phrase): stress marks added by context, for models that need marks."""
     global _accentor
     with _acc_lock:
         if _accentor is None:
@@ -126,7 +127,7 @@ class SileroEngine(Engine):
             torch.set_num_threads(self.threads)
             path = MODELS / "silero" / f"{self.version}.pt"
             if not path.exists():
-                raise FileNotFoundError(f"нет модели Silero {path} (см. README)")
+                raise FileNotFoundError(f"no Silero model at {path} (see README)")
             imp = torch.package.PackageImporter(str(path))
             self._model = imp.load_pickle("tts_models", "model")
             self._model.to(torch.device("cpu"))
@@ -134,7 +135,7 @@ class SileroEngine(Engine):
                 accentor()
                 torch.set_num_threads(self.threads)
             self.loaded = True
-            self.synth("Привет.")  # warm up (first call is slow)
+            self.synth(lang.t("tts.warmup"))  # warm up (first call is slow)
 
     def unload(self) -> None:
         with self._lock:
@@ -160,7 +161,7 @@ class SileroEngine(Engine):
 
 
 def _ssml_escape(s: str) -> str:
-    return s.replace("&", " и ").replace("<", " ").replace(">", " ")
+    return s.replace("&", lang.t("tts.ssml_and")).replace("<", " ").replace(">", " ")
 
 
 # --- Piper (onnxruntime, CPU) ----------------------------------------------------------------------
@@ -182,10 +183,10 @@ class PiperEngine(Engine):
             name = self.voice if self.voice.endswith(".onnx") else f"ru_RU-{self.voice}-medium.onnx"
             path = MODELS / "piper" / name
             if not path.exists():
-                raise FileNotFoundError(f"нет голоса Piper {path} (см. README)")
+                raise FileNotFoundError(f"no Piper voice at {path} (see README)")
             self._v = PiperVoice.load(str(path))
             self.loaded = True
-            self.synth("Привет.")
+            self.synth(lang.t("tts.warmup"))
 
     def unload(self) -> None:
         with self._lock:
@@ -220,12 +221,12 @@ class VoskEngine(Engine):
 
             dirs = sorted((MODELS / "vosk").glob("vosk-model-tts-ru-*"))
             if not dirs:
-                raise FileNotFoundError("нет модели Vosk TTS в models/vosk (см. README)")
+                raise FileNotFoundError("no Vosk TTS model in models/vosk (see README)")
             model = Model(model_path=str(dirs[-1]))
             self._sr = int(model.config.get("audio", {}).get("sample_rate", 22050))
             self._synth = Synth(model)
             self.loaded = True
-            self.synth("Привет.")
+            self.synth(lang.t("tts.warmup"))
 
     def unload(self) -> None:
         with self._lock:
@@ -263,7 +264,7 @@ def get_engine(spec: str, speed: float = 1.0, threads: int = 4) -> Engine:
         return VoskEngine(voice, speed)
     if eng == "edge":
         return EdgeEngine(voice or "ru-RU-DmitryNeural", speed)
-    raise ValueError(f"неизвестный движок TTS {eng!r} (silero | silero5 | silero4 | silerocis | piper | vosk | edge)")
+    raise ValueError(f"unknown TTS engine {eng!r} (silero | silero5 | silero4 | silerocis | piper | vosk | edge)")
 
 
 def timed_synth(eng: Engine, text: str) -> tuple[np.ndarray, int, float]:

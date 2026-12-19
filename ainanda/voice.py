@@ -111,7 +111,7 @@ def dispatch_tool(projects: list[str], default: str) -> dict:
 
 def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
     """Brain factory for tgcaller's Service (fast mode). One link + one API client for the whole process."""
-    from tgcaller.brain import HANGUP_TOOL, Brain, make_client
+    from tgcaller.brain import Brain, hangup_tool, make_client
 
     link = link or AinandaLink()
     shared = {"client": client}
@@ -137,7 +137,7 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
         def tools(self) -> list[dict]:
             if not self._ctx:
                 return super().tools()
-            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), HANGUP_TOOL]
+            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), hangup_tool()]
 
         def _project(self, tool_input: dict) -> str:
             ctx = self._ctx or {}
