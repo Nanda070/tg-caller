@@ -8,7 +8,7 @@ import signal
 import subprocess
 import sys
 
-from .config import (EXIT_CONFIG, EXIT_ERROR, EXIT_NOT_LOGGED_IN, EXIT_OK, ROOT, SESSION_NAME, ConfigError,
+from .config import (EXIT_CONFIG, EXIT_ERROR, EXIT_NOT_LOGGED_IN, EXIT_OK, ROOT, RUN_DIR, SESSION_NAME, ConfigError,
                      load_config, setup_logging)
 
 TASK_NAME = "tgcall-serve"
@@ -17,6 +17,52 @@ TASK_NAME = "tgcall-serve"
 def _pythonw() -> str:
     exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
     return str(exe if exe.exists() else sys.executable.replace("python.exe", "pythonw.exe"))
+
+
+def ensure_std_handles() -> bool:
+    """pythonw has no console: sys.stdout/stderr are None and the process std handles are invalid. ntgcalls starts
+    ffmpeg as a child that inherits them, and with invalid ones it produced no outgoing audio. Point fd 0/1/2 at
+    NUL / run/serve.out (os.dup2 + SetStdHandle) and give the process a hidden console, as cmd.exe would, before
+    py-tgcalls starts.
+    Returns True if something was redirected."""
+    changed = False
+    try:
+        if (sys.stdout is None or sys.stderr is None) and sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.windll.kernel32
+            k32.GetConsoleWindow.restype = ctypes.c_void_p
+            if not k32.GetConsoleWindow() and k32.AllocConsole():  # like cmd.exe gives: children inherit a console
+                hwnd = k32.GetConsoleWindow()
+                if hwnd:
+                    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 0)  # SW_HIDE
+        if sys.stdin is None:
+            os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+            sys.stdin = open(0, "r", closefd=False)
+            changed = True
+        if sys.stdout is None or sys.stderr is None:
+            RUN_DIR.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(RUN_DIR / "serve.out"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+            os.dup2(fd, 1)
+            os.dup2(fd, 2)
+            if fd > 2:
+                os.close(fd)
+            if sys.stdout is None:
+                sys.stdout = open(1, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
+            if sys.stderr is None:
+                sys.stderr = open(2, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
+            changed = True
+        if changed and sys.platform == "win32":  # the CRT does not always update the Win32 handles children inherit
+            import ctypes
+            import msvcrt
+
+            k32 = ctypes.windll.kernel32
+            k32.SetStdHandle.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+            for fd, which in ((0, -10), (1, -11), (2, -12)):
+                k32.SetStdHandle(ctypes.c_uint32(which & 0xFFFFFFFF), msvcrt.get_osfhandle(fd))
+    except OSError:
+        pass
+    return changed
 
 
 def install_autostart() -> int:
@@ -122,6 +168,8 @@ def main() -> None:
     p.add_argument("--stop", action="store_true", help="stop the running service")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
+    if not (a.stop or a.install_autostart or a.uninstall_autostart):
+        ensure_std_handles()
     if a.stop:
         sys.exit(asyncio.run(stop_service()))
     if a.install_autostart:

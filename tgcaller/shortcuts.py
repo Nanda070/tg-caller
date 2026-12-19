@@ -1,8 +1,10 @@
 """`uv run tgcall-shortcuts --install`: Start menu + desktop shortcuts to switch the call service on and off.
 
-    "Calls - on"   pythonw -m tgcaller.serve --resident   (hidden, models stay loaded: fast first reply)
+    "Calls - on"   cmd /c "python -m tgcaller.serve --resident > run\\serve.out 2>&1"   (minimized, models stay loaded)
     "Calls - off"  pythonw -m tgcaller.serve --stop       (POST /shutdown, waits until it is gone)
 
+"on" goes through cmd.exe with the output redirected: the service needs valid std handles (ntgcalls' ffmpeg child
+inherits them; started under pythonw the calls had no outgoing audio). tgcaller.serve also redirects them itself.
 The shortcut names and descriptions come from the language pack (keys `shortcuts.*`).
 (":" is not allowed in Windows file names, hence " - ".) No autostart: the service runs only when switched on.
 Shortcuts are made with the WScript.Shell COM object through PowerShell; paths go in as environment variables,
@@ -16,13 +18,27 @@ import subprocess
 import sys
 
 from . import lang
-from .config import ROOT
+from .config import ROOT, RUN_DIR
 from .serve import _pythonw
 
-def shortcuts() -> list[tuple[str, str, str, str]]:
+def _python() -> str:
+    exe = ROOT / ".venv" / "Scripts" / "python.exe"
+    return str(exe if exe.exists() else sys.executable)
+
+
+def on_command() -> tuple[str, str]:
+    """(target, arguments) of "Calls - on": cmd.exe running the service with stdout/stderr in run/serve.out."""
+    out = RUN_DIR / "serve.out"
+    return (os.environ.get("ComSpec") or "cmd.exe",
+            f'/c ""{_python()}" -m tgcaller.serve --resident > "{out}" 2>&1"')
+
+
+def shortcuts() -> list[tuple[str, str, str, str, str]]:
+    """(name, target, arguments, description, icon)"""
+    on_target, on_args = on_command()
     return [
-        (lang.t("shortcuts.on"), "-m tgcaller.serve --resident", lang.t("shortcuts.on_desc"), "imageres.dll,101"),
-        (lang.t("shortcuts.off"), "-m tgcaller.serve --stop", lang.t("shortcuts.off_desc"), "imageres.dll,100"),
+        (lang.t("shortcuts.on"), on_target, on_args, lang.t("shortcuts.on_desc"), "imageres.dll,101"),
+        (lang.t("shortcuts.off"), _pythonw(), "-m tgcaller.serve --stop", lang.t("shortcuts.off_desc"), "imageres.dll,100"),
     ]
 
 _PS_MAKE = r"""
@@ -60,8 +76,8 @@ def _ps(script: str, env: dict) -> int:
 
 def install() -> int:
     code = 0
-    for name, args, desc, icon in shortcuts():
-        code |= _ps(_PS_MAKE, {"TGC_NAME": name, "TGC_TARGET": _pythonw(), "TGC_ARGS": args, "TGC_DIR": str(ROOT),
+    for name, target, args, desc, icon in shortcuts():
+        code |= _ps(_PS_MAKE, {"TGC_NAME": name, "TGC_TARGET": target, "TGC_ARGS": args, "TGC_DIR": str(ROOT),
                                "TGC_DESC": desc, "TGC_ICON": icon})
     if code == 0:
         print("Done. If you installed autostart earlier: uv run tgcall-serve --uninstall-autostart")
@@ -84,8 +100,8 @@ def main() -> None:
         sys.exit(install())
     if a.uninstall:
         sys.exit(uninstall())
-    for name, args, desc, _ in shortcuts():
-        print(f"{name}: {_pythonw()} {args}   (in {ROOT})")
+    for name, target, args, desc, _ in shortcuts():
+        print(f"{name}: {target} {args}   (in {ROOT})")
     print("Create: --install, remove: --uninstall")
 
 
