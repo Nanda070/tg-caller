@@ -11,7 +11,7 @@ A Telegram voice/text bridge for [Claude Code](https://claude.com/claude-code). 
 - **AI Nanda** (`ainanda/`): an always-on service that serves a Discord bot and Telegram text, one persona shared with voice calls, and routes requests to the right *coordinator session* of each of your projects (see [docs/ainanda.md](docs/ainanda.md)).
 - **Sans** (`sans/`): a small REST-only Discord CLI for coordinator sessions that talk to a community (see [docs/sans.md](docs/sans.md)).
 
-> **Language note.** The speech stack, the bot persona prompts and some log messages are Russian (GigaAM and Silero are Russian models). The code, configuration and documentation are English. Adapting the persona (`ainanda/persona.py`, `tgcaller/brain.py`) and models to another language is possible but not done here.
+> **Language note.** Everything in the repository is English: code, docs, log messages and the built-in persona prompts. The *default speech models* are Russian (GigaAM STT, Silero TTS), because the project was built for Russian calls, and they are not multilingual; see [Languages](#languages) for how to run in English or another language.
 
 > **Risk.** Automating a normal Telegram *user* account violates Telegram's Terms of Service. The account can be limited or banned. Use a **secondary account** (ideally not a brand-new number), do not call excessively, and never use your main account as the userbot. See [Risks](#risks).
 
@@ -28,10 +28,11 @@ A Telegram voice/text bridge for [Claude Code](https://claude.com/claude-code). 
 9. [Fast mode (Haiku)](#fast-mode-haiku)
 10. [Performance and resource use](#performance-and-resource-use)
 11. [Voices and models](#voices-and-models)
-12. [AI Nanda and Sans](#ai-nanda-and-sans)
-13. [Tests](#tests)
-14. [Troubleshooting](#troubleshooting)
-15. [Risks](#risks) · [Third-party licences](#third-party-licences) · [License](#license)
+12. [Languages](#languages)
+13. [AI Nanda and Sans](#ai-nanda-and-sans)
+14. [Tests](#tests)
+15. [Troubleshooting](#troubleshooting)
+16. [Risks](#risks) · [Third-party licences](#third-party-licences) · [License](#license)
 
 ## Architecture
 
@@ -182,6 +183,7 @@ Secrets are **only** in `.env`: `TG_API_ID`, `TG_API_HASH`, `TG_TARGET`, `ANTHRO
 | `backchannel_after_s` | `25` | monologue longer than this: quiet "uh-huh" in a pause; `0` = never |
 | `hangup_on_goodbye` | `true` | "bye", "hang up": short goodbye, then the bot hangs up |
 | `persona_gender` | `auto` | grammatical gender the bot uses about itself: `auto` (from the voice), `male`, `female` |
+| `lang_pack` | (empty) | file or directory of TOML files overriding the English prompt / word-list texts, see [Languages](#languages) |
 | `fast_mode` | `auto` | `auto`: on if `ANTHROPIC_API_KEY` is set; `off` |
 | `brain_model` / `brain_max_tokens` | `claude-haiku-5-5` / `220` | fast-assistant model and reply cap |
 | `[tts_rates]` | | per-voice rate table, e.g. `"silero:eugene" = "-5%"` |
@@ -196,7 +198,7 @@ The call behaves like a live conversation (fast mode):
 - **The bot always listens**, also while it speaks: Telegram does not echo our own voice, so incoming audio is you. Words spoken over the bot are not lost.
 - **You can interrupt.** Replies are cut into chunks at commas (~1-2 s of speech). When your voice is detected (`barge_min_s`, ~0.12 s, louder than `barge_min_rms`) the current chunk plays at most `barge_soft_max_s` longer and the rest is held. While you speak over it, your words are transcribed every ~0.3 s: "stop", "no, no", "wait", "enough", "shut up" silence it mid-word, and so does talking over it longer than `barge_hard_s`. If you said real words the bot does not continue the old answer but replies to you; after noise or a lone "mm-hmm" it resumes after `barge_resume_s` of silence. It never starts a new chunk while you talk.
 - **The bot does not interrupt you.** The *text* decides the end of turn: at a 0.2 s pause the phrase is transcribed early; if it looks finished the answer follows after `silence_s`, if it ends on a conjunction/preposition/comma/ellipsis the bot waits `eot_unfinished_s`. If you continue while the answer is still thinking (no sound yet) it is cancelled and both parts are merged. A long monologue (`max_utt_s`) is not interrupted by answers.
-- **Back-channelling.** After `backchannel_after_s` of monologue the bot may quietly say "uh-huh" in a short pause. Recognizer artefacts like "Mm-hmm" are mapped to Russian fillers; a lone filler without a question from the bot is not sent to the assistant.
+- **Back-channelling.** After `backchannel_after_s` of monologue the bot may quietly say "uh-huh" in a short pause. Recognizer artefacts like "Mm-hmm" are mapped to one canonical spelling (language pack); a lone filler without a question from the bot is not sent to the assistant.
 - **End of call.** Goodbyes ("bye", "hang up", "that's all") → short goodbye and the bot hangs up (`call_ended` with `reason: bot_hangup`). "Don't hang up" does not count.
 - **The assistant** speaks in the gender of the voice, never invents project state (it asks the session), does not repeat what it or the session already said in the call (near-duplicates are filtered in code).
 
@@ -252,9 +254,37 @@ All voices are free and local except `edge`. Switch with one line `tts_voice` an
 | `piper:ruslan` | 33 ms | 6.8 | 5.8 | 6% | very singsong, robotic timbre |
 | `piper:dmitri` / `denis` | 41 ms | 6.9-8.6 | 2.9-4.4 | 6-10% | |
 
-Silero and Piper read only Cyrillic, so Latin words, abbreviations and numbers are converted to Russian words before synthesis (`tgcaller/speechtext.py`). Considered and rejected: XTTS-v2, F5-TTS, Fish-Speech (livelier, but 1-3 s to first sound without CUDA), Vosk TTS (0.25-1 s per phrase), edge-tts (cloud, 1-2 s).
+Silero and Piper (the Russian voices) read only Cyrillic, so with a Russian language pack Latin words, abbreviations and numbers are converted to Russian words before synthesis (`tgcaller/speechtext.py`, `speech.*` pack keys). With the default English pack only numbers and symbols are expanded. Considered and rejected: XTTS-v2, F5-TTS, Fish-Speech (livelier, but 1-3 s to first sound without CUDA), Vosk TTS (0.25-1 s per phrase), edge-tts (cloud, 1-2 s).
 
 Dependencies: `onnxruntime-directml` replaces plain `onnxruntime` on Windows (`override-dependencies` in `pyproject.toml`); torch is the CPU build from the PyTorch index.
+
+## Languages
+
+All texts the bot says or sends to a model (voice persona, AI Nanda persona, canned phrases such as the greeting, filler words used to detect "just a backchannel", goodbye and stop patterns, STT language and prompt, speech normalisation tables, Windows shortcut names, benchmark phrases) live in a **language pack**: English defaults in `tgcaller/lang_defaults.py` and `ainanda/lang_defaults.py`, overridable from a TOML file or a directory of TOML files:
+
+```toml
+# config.toml (for ainanda-serve: `lang_pack` under [ainanda] in ainanda.toml; or the LANG_PACK environment variable)
+lang_pack = "lang.local"      # relative to the repo root; `lang.local/` is gitignored
+```
+
+```toml
+# lang.local/my.toml - any key from the defaults files; tables are flattened to dotted keys
+[brain]
+system = "You are ..."        # voice persona, {gender} is filled in
+[turntaking]
+fillers = ["mm-hmm", "yeah"]
+[stt]
+language = "de"
+[speech.words]                # whole tables are replaced, not merged
+pr = "pee ar"
+```
+
+What is and is not language-independent today:
+
+- Persona, prompts, turn-taking word lists and goodbye/stop patterns: fully pack-driven; the defaults are English.
+- **STT**: `stt.language` and `stt.prompt` are passed to Whisper models (`stt_model = "whisper-turbo"` or `stt_backend = "faster-whisper"`, multilingual). The default `gigaam-*` models are **Russian-only**.
+- **TTS**: `edge:<voice>` voices exist for many languages. Silero, Piper and Vosk voices bundled in the examples are Russian.
+- The code defaults for `tts_voice` (`silero:aidar`) and `stt_model` (`gigaam-v4-e2e-rnnt`) are the Russian stack, so an English setup must set both in `config.toml` (for example `tts_voice = "edge:en-US-GuyNeural"`, `stt_model = "whisper-turbo"`). I have not run an end-to-end English call; the English prompts and word lists are covered by the offline tests only.
 
 ## AI Nanda and Sans
 
@@ -272,7 +302,7 @@ cd channel && bun test.ts                              # channel protocol agains
 cd ainanda-channel && bun test.ts
 ```
 
-No Telegram, GPU, models or network are needed for the unit tests (a few suites exercise real models only if they are on disk). Benchmarks that need models: `tests/bench_asr.py`, `tests/bench_pipeline.py` (needs `ANTHROPIC_API_KEY`), `tests/bench_turntaking.py`, `tests/bench_cold.py`, `tests/make_voice_samples*.py`. CI runs the offline suite on `windows-latest`.
+No Telegram, GPU, models or network are needed for the unit tests (a few suites exercise real models only if they are on disk). Benchmarks that need models (they use the Russian models, so run them with `TEST_LANG_PACK=<your pack>`): `tests/bench_asr.py`, `tests/bench_pipeline.py` (needs `ANTHROPIC_API_KEY`), `tests/bench_turntaking.py`, `tests/bench_cold.py`, `tests/make_voice_samples*.py`. CI runs the offline suite on `windows-latest`.
 
 ## Troubleshooting
 
