@@ -69,7 +69,7 @@ working_window_s = 120        # activity this recent counts as "working right no
 # No live session of the project: ask any live coordinator to open a new desktop-app session for it
 # (start_session event). No coordinator live at all: start a CLI session in the project folder (autostart).
 autostart = true
-autostart_cmd = 'claude --permission-mode auto -n {project}-coordinator "{task}"'
+autostart_cmd = 'claude://code/new?q={task}&folder={folder}'   # Claude Desktop deep link; a 'claude ...' command starts a terminal session instead
 
 [ainanda.telegram]
 enabled = true                # owner's text messages to the second account -> AI Nanda (needs tgcall-serve)
