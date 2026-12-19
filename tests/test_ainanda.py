@@ -313,12 +313,12 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(self.disc.sent, [(GEN, "the real answer", None)])
 
-    async def test_stay_silent_posts_nothing(self):
+    async def test_stay_silent_posts_no_text_only_seen(self):
         e = self.engine([("text", "should not appear"), ("silent", None)])
         await e.incoming(self.msg("talking to someone else"))
         await self.settle()
         self.assertEqual(self.disc.sent, [])
-        self.assertEqual(self.disc.reacts, [])
+        self.assertEqual(self.disc.reacts, [("m1", "👀")])  # addressed: seen, no text
         self.assertEqual(self.ai.calls[0]["tool_choice"], {"type": "any"})
 
     async def test_burst_is_debounced_into_one_call(self):

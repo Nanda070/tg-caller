@@ -238,6 +238,8 @@ class ChatBrain:
             log.warning("haiku: reply cut at max_tokens, not posted")
             texts = []
         d.text = humanize("\n".join(texts))
+        if t.new and not (d.text or d.react or d.relays) and t.source == "discord" and not t.author_is_bot:
+            d.react = "👀"  # addressed directly but nothing to say: still show it was seen
         u = getattr(msg, "usage", None)
         if u is not None:
             log.info("haiku: in %s (cache %s) out %s", getattr(u, "input_tokens", "?"),
