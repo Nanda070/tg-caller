@@ -16,3 +16,7 @@ ainanda.toml
 sans.toml
 *.log
 .pytest_cache/
+
+# local language packs and Russian test copies
+lang.local/
+tests.local/

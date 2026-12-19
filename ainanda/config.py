@@ -96,6 +96,9 @@ def load_settings(path: Path | None = None) -> Settings:
             "%s not found: copy ainanda.example.toml to ainanda.toml and fill in your ids (owner_id, bot_id, gate_channel...)", f)
     raw = tomllib.loads(f.read_text(encoding="utf-8-sig")) if f.exists() else {}
     a = raw.get("ainanda", {})
+    if a.get("lang_pack"):  # language pack (persona/prompt texts), see tgcaller/lang.py; default: env/config.toml/English
+        from tgcaller import lang
+        lang.configure(str(a["lang_pack"]))
     s = Settings()
     for k in ("model", "max_tokens", "history_messages", "debounce_s", "daily_call_cap", "typing", "owner_id", "bot_id",
               "gate_channel", "default_project", "anthropic_env", "discord_env", "access_file", "agent_md"):
