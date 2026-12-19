@@ -213,7 +213,10 @@ class Engine:
         if r.source == "note":
             return []
         if r.source == "telegram_voice":
-            await self.platforms["telegram"].say_or_send(humanize(text), urgent=r.urgent, call_id=r.message_id)
+            how = await self.platforms["telegram"].say_or_send(humanize(text), urgent=r.urgent and not r.called_back,
+                                                               call_id=r.message_id)
+            if how == "text+call":
+                r.called_back = True   # one call per request, whatever comes next
             return []
         p = self.platforms.get(r.source)
         if p is None:

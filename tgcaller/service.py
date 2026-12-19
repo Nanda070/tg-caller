@@ -918,11 +918,11 @@ class Service:
             else:
                 turn.held.append(("s", sent))
 
-        async def on_task(summary: str) -> None:
+        async def on_task(summary: str, call_back: bool = False) -> None:
             if turn.committed:
-                self._publish_task(c, turn.seq, summary)
+                self._publish_task(c, turn.seq, summary, call_back)
             else:
-                turn.held.append(("t", summary))
+                turn.held.append(("t", (summary, call_back)))
 
         async def on_hangup() -> None:
             turn.hangup = True
@@ -970,7 +970,7 @@ class Service:
             if kind == "s":
                 self._enqueue_sentence(c, item, turn)
             else:
-                self._publish_task(c, turn.seq, item)
+                self._publish_task(c, turn.seq, *item)
         turn.held.clear()
         turn.gate.set()
 
@@ -980,9 +980,12 @@ class Service:
             if c.active is turn:
                 c.active = None
 
-    def _publish_task(self, c: Session, seq: int, summary: str) -> None:
-        log.info("task for the session: %r", preview(summary))
-        self.hub.publish("task", call_id=c.id, seq=seq, summary=summary)
+    def _publish_task(self, c: Session, seq: int, summary: str, call_back: bool = False) -> None:
+        log.info("task for the session: %r%s", preview(summary), " (call back when answered)" if call_back else "")
+        if call_back:
+            self.hub.publish("task", call_id=c.id, seq=seq, summary=summary, call_back=True)
+        else:
+            self.hub.publish("task", call_id=c.id, seq=seq, summary=summary)
 
     def _enqueue_sentence(self, c: Session, text: str, turn: Turn | None = None) -> None:
         """Start TTS right away; the speaker awaits it in order (next sentence is synthesized while this one plays)."""

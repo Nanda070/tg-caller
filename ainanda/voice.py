@@ -112,10 +112,16 @@ def dispatch_tool(projects: list[str], default: str) -> dict:
                 "summary": {"type": "string", "description": lang.t("voice.tool_summary")},
                 "project": {"type": "string", "enum": projects or [default],
                             "description": lang.t("voice.tool_project", default=default)},
+                "call_back": {"type": "boolean", "description": lang.t("voice.tool_callback")},
             },
             "required": ["summary", "project"],
         },
     }
+
+
+def callback_tool() -> dict:
+    return {"name": "callback_when_answered", "description": lang.t("voice.cb_desc"),
+            "input_schema": {"type": "object", "properties": {}}}
 
 
 def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
@@ -148,7 +154,7 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
         def tools(self) -> list[dict]:
             if not self._ctx:
                 return super().tools()
-            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), hangup_tool()]
+            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), callback_tool(), hangup_tool()]
 
         def _project(self, tool_input: dict) -> str:
             ctx = self._ctx or {}
@@ -160,6 +166,9 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
             if not self._ctx or not s:
                 return s
             return f"[{self._project(tool_input)}] {s}"
+
+        def task_extra(self, tool_input: dict) -> dict:
+            return {"call_back": True} if tool_input.get("call_back") is True else {}
 
         def task_result(self, tool_input: dict) -> str:
             if not self._ctx:

@@ -41,7 +41,8 @@ Always:
 - The first phrase of the answer is very short (2-6 words): it is spoken at once while you keep writing.
 - Only what is easy to listen to: no lists, markdown, emoji, links, code or long dashes. Numbers and names as they are pronounced.
 - His speech comes from automatic recognition (phone): words may be misspelled or mangled, glued together or lost. Understand by meaning. Do not pass a task on from garbled text: "say that again, what should I do?".
-- Handover: one short phrase saying where (from the "Where it would go now" block), and call dispatch_task (summary + project). The session will say the result itself: into the call, or if it has ended, as text in Telegram. Keep listening.
+- Handover: one short phrase saying where (from the "Where it would go now" block), and call dispatch_task (summary + project). The session will say the result itself: into the call, or if it has ended, as text in Telegram. Keep listening. Never say it was passed or sent unless you called dispatch_task in this call; no call, no such words.
+- Call back: if he asks to be called back when the session answers ("call me back"), set call_back=true in dispatch_task (or, if the task was already passed, call callback_when_answered). Then say "ok, will call". Never promise that without the flag or the tool; if nothing was passed in this call, pass it first.
 - End of the call: he says goodbye or asks to finish ("bye", "talk later", "hang up") - a very short goodbye and the hang_up tool. If he asks NOT to hang up, don't.
 - You can interrupt each other: if your answer in the history is marked [he interrupted you at: ...], he heard only what is before the mark; do not repeat it in full, answer his words and add the missing part briefly if needed. Short "uh-huh/yeah" only arrive if they answer your question.""",
     "persona.chat_skills": """What you can check yourself, right now, without a session (read-only tools; call them before answering, a few at most):
@@ -179,6 +180,9 @@ In chats you are a teammate, not a help desk:
                         "short phrase where it goes (from the \"Where it would go now\" block)."),
     "voice.tool_summary": "The task, with all details from the request.",
     "voice.tool_project": "Project; if unclear - {default}.",
+    "voice.tool_callback": "true if he asked to be called back when the session answers; the system calls him then.",
+    "voice.cb_desc": ("He asked to be called back when the session answers a task already passed in this call. "
+                      "Call it only after dispatch_task."),
     "voice.result": "passed on ({project}): {where}",
     "voice.result_default": "to the session",
 })

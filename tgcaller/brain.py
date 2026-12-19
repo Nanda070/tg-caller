@@ -76,6 +76,7 @@ def task_tool() -> dict:
 _END = re.compile(r"(?<=[.!?…])[\"')»]*(?:\s+|$)|\n+")
 _MD = re.compile(r"[*_`#>]+")
 _CLAUSE = re.compile(r"[,:;]\s+|\s+[-–—]\s+")
+AUTO_TASK_UTTERANCES = 2  # owner utterances that become the task text when the model forgot the tool
 FIRST_CLAUSE_MIN = 12  # chars before a comma may end the first spoken chunk
 
 
@@ -145,6 +146,8 @@ class Brain:
         self._notes: list[str] = []
         self._client = client
         self.last_first_token_s: float | None = None
+        self.dispatched = 0  # tasks handed to the session in this call
+        self._owner_said: list[str] = []
 
     @property
     def client(self):
@@ -166,12 +169,15 @@ class Brain:
 
     def snapshot(self) -> tuple:
         """State before a turn, to drop a speculative turn that turned out wrong."""
-        return list(self.messages), list(self._pending_tool_results), list(self._notes), list(self.said)
+        return (list(self.messages), list(self._pending_tool_results), list(self._notes), list(self.said),
+                self.dispatched, list(self._owner_said))
 
     def restore(self, snap: tuple) -> None:
         self.messages, self._pending_tool_results, self._notes = list(snap[0]), list(snap[1]), list(snap[2])
         if len(snap) > 3:
             self.said = list(snap[3])
+        if len(snap) > 5:
+            self.dispatched, self._owner_said = snap[4], list(snap[5])
 
     def unsay(self, texts) -> None:
         """Sentences that were generated but never played (cut off): he did not hear them."""
@@ -202,6 +208,7 @@ class Brain:
                       on_hangup: Callable[[], Awaitable[None]] | None = None) -> str:
         """Run one turn. Returns the full spoken text. Cancelling it leaves the history as it was."""
         snap = self.snapshot()
+        self._owner_said = (self._owner_said + [user_text.strip()])[-AUTO_TASK_UTTERANCES:]
         await self.before_turn()
         blocks: list[dict] = list(self._pending_tool_results)
         self._pending_tool_results = []
@@ -237,9 +244,17 @@ class Brain:
                     if b.name == "dispatch_task":
                         summary = self.task_text(b.input or {})
                         if summary:
-                            await on_task(summary)
+                            await self._publish(on_task, summary, self.task_extra(b.input or {}))
+                            self.dispatched += 1
                         tool_results.append({"type": "tool_result", "tool_use_id": b.id,
                                              "content": self.task_result(b.input or {})})
+                    elif b.name == "callback_when_answered":
+                        if self.dispatched:
+                            await self._publish(on_task, "", {"call_back": True})
+                            res = lang.t("brain.callback_result")
+                        else:
+                            res = lang.t("brain.callback_nothing")
+                        tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": res})
                     elif b.name == "hang_up":
                         if on_hangup is not None:
                             await on_hangup()
@@ -251,11 +266,40 @@ class Brain:
             self.restore(snap)
             raise
         reply = " ".join(spoken).strip()
+        await self._guard_claim(msg, spoken, content, on_task)
         if not content:
             content = [{"type": "text", "text": "..."}]
         self.messages.append({"role": "assistant", "content": content})
         self._pending_tool_results = tool_results
         return reply
+
+    @staticmethod
+    async def _publish(on_task, summary: str, extra: dict) -> None:
+        if extra:
+            await on_task(summary, **extra)
+        else:
+            await on_task(summary)
+
+    async def _guard_claim(self, msg, spoken: list[str], content: list[dict], on_task) -> None:
+        """The model said it handed the task over but did not call dispatch_task (Haiku does that now and then):
+        nobody would ever get the task. Hand it over ourselves from the owner's last words. Only while nothing was
+        dispatched in this call, so later status talk ("waiting for the session") does not dispatch again."""
+        if self.dispatched or any(b.type == "tool_use" for b in msg.content):
+            return
+        said = " ".join(spoken + [b["text"] for b in content if b.get("type") == "text"])
+        if not lang.rx("brain.claim_re").search(said):
+            return
+        text = " / ".join(t for t in self._owner_said if t)
+        if not text:
+            return
+        log.info("brain: auto-dispatch: ack without tool: %r", said[:60])
+        extra = {}
+        if lang.rx("brain.callback_re").search(text):
+            extra = {"call_back": True}
+        summary = self.task_text({"summary": text})
+        if summary:
+            await self._publish(on_task, summary, extra)
+            self.dispatched += 1
 
     # ---- seams for a wrapping brain (ainanda/voice.py: shared AI Nanda persona + relays). Defaults = the above.
     async def before_turn(self) -> None:
@@ -271,6 +315,10 @@ class Brain:
     def task_text(self, tool_input: dict) -> str:
         """What on_task gets for a dispatch_task call (the service publishes it as the `task` event)."""
         return str(tool_input.get("summary", "")).strip()
+
+    def task_extra(self, tool_input: dict) -> dict:
+        """Extra fields for the `task` event (the wrapping brain: call_back)."""
+        return {}
 
     def task_result(self, tool_input: dict) -> str:
         """The tool result the model sees next turn."""

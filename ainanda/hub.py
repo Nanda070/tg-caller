@@ -92,6 +92,7 @@ class Relay:
     followups: list = field(default_factory=list)
     answers: list = field(default_factory=list)   # what the session answered (newest last)
     urgent: bool = False
+    called_back: bool = False   # the owner was already called about this relay (once only)
 
     def event(self) -> dict:
         d = {k: v for k, v in asdict(self).items() if k not in ("status", "coord_id", "sent", "acked")}
@@ -431,7 +432,7 @@ class Hub:
         return orphans
 
     async def voice_relay(self, call_key: str, project: str, summary: str, author_id: str,
-                          merge_window_s: float = 900) -> tuple[Relay, bool]:
+                          merge_window_s: float = 900, urgent: bool = False) -> tuple[Relay, bool]:
         """A task from a voice call. Several small requests in one call go into ONE relay as a list: if this call
         already has an open, unanswered relay for the project, the new item is added to it (follow-up)."""
         now = self.now()
@@ -440,13 +441,25 @@ class Hub:
                     and r.status in ("queued", "assigned") and not r.answers and now - r.created < merge_window_s):
                 n = summary.strip()
                 r.summary += f"\n- {n}"
+                r.urgent = r.urgent or urgent
                 await self.followup(r, n, lang.t("hub.voice_author"))
                 return r, True
         r = self.new_relay(project=project, source="telegram_voice", chat_id="owner", message_id=call_key,
                            author_id=author_id, author_name="Nanda", is_owner=True, kind="task",
-                           text=summary, summary=f"- {summary.strip()}", channel_name=lang.t("hub.voice_channel"))
+                           text=summary, summary=f"- {summary.strip()}", channel_name=lang.t("hub.voice_channel"), urgent=urgent)
         await self.route(r)
         return r, False
+
+    def mark_callback(self, call_key: str) -> int:
+        """The owner asked in this call to be called back when the session answers: flag its open voice relays."""
+        n = 0
+        for r in self.relays.values():
+            if r.source == "telegram_voice" and r.message_id == call_key and r.status in ("queued", "assigned"):
+                r.urgent = True
+                n += 1
+        if n:
+            self._save()
+        return n
 
     def request_start(self, project: str, r: Relay, prompt: str, path: str) -> Coord | None:
         """No session of `project`: ask the most active live coordinator (any project) to open a new desktop-app

@@ -17,7 +17,7 @@ from ainanda.hub import Hub
 from ainanda.knowledge import Knowledge
 from ainanda.service import Service
 from ainanda.telegram_side import TelegramSide
-from ainanda.voice import AinandaLink, split_project, voice_brain_factory
+from ainanda.voice import AinandaLink, callback_tool, dispatch_tool, split_project, voice_brain_factory
 from tests.test_ainanda import OWNER, Clock, FakeAnthropic, FakePlatform, brain, settings
 
 
@@ -203,7 +203,7 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kw["model"], "claude-haiku-5-5-test")  # voice_model from ainanda.toml
         self.assertEqual(kw["system"], ctx["system"])
         self.assertEqual(kw["tools"][0]["input_schema"]["properties"]["project"]["enum"], ["my-site", "my-app"])
-        self.assertEqual([x["name"] for x in kw["tools"]], ["dispatch_task", "hang_up"])  # hang_up kept
+        self.assertEqual([x["name"] for x in kw["tools"]], ["dispatch_task", "callback_when_answered", "hang_up"])  # hang_up kept
         self.assertEqual(b.link_gender if hasattr(b, "link_gender") else "female", "female")
         self.assertEqual(tasks, ["[my-site] deploy the site"])
         self.assertTrue(said)
@@ -277,6 +277,41 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
         await self.svc.engine.deliver(r, "deploy failed")
         paths = [p for _, p, _ in self.api_calls]
         self.assertEqual(paths, ["/status", "/message", "/call"])
+
+    async def test_call_back_once_after_the_call(self):
+        hub = self.svc.hub
+        c = hub.register("my-site", "C:/code/my-site", 1, 1)
+        hub.connect(c)
+        await self.tg.on_event({"type": "call_started", "call_id": "c2", "ts": 0})
+        await self.tg.on_event({"type": "task", "call_id": "c2", "summary": "[my-site] deploy"})
+        (r,) = hub.relays.values()
+        self.assertFalse(r.urgent)
+        await self.tg.on_event({"type": "task", "call_id": "c2", "summary": "", "call_back": True})  # asked later
+        self.assertTrue(r.urgent)
+        await self.tg.on_event({"type": "call_ended", "call_id": "c2"})
+        self.call_live = False
+        self.api_calls.clear()
+        await self.svc.engine.deliver(r, "deployed")
+        self.assertEqual([p for _, p, _ in self.api_calls], ["/status", "/message", "/call"])
+        self.assertTrue(r.called_back)
+        self.api_calls.clear()
+        await self.svc.engine.deliver(r, "and one more thing")   # second answer: text only
+        self.assertEqual([p for _, p, _ in self.api_calls], ["/status", "/message"])
+
+    async def test_call_back_flag_on_dispatch(self):
+        hub = self.svc.hub
+        c = hub.register("my-site", "C:/code/my-site", 1, 1)
+        hub.connect(c)
+        await self.tg.on_event({"type": "task", "call_id": "c3", "summary": "[my-site] deploy", "call_back": True})
+        (r,) = hub.relays.values()
+        self.assertTrue(r.urgent)
+        await self.tg.on_event({"type": "task", "call_id": "other", "summary": "", "call_back": True})  # other call: ignored
+        self.assertEqual(len(hub.relays), 1)
+
+    def test_voice_tools_have_callback(self):
+        t = dispatch_tool(["my-app"], "my-app")
+        self.assertEqual(t["input_schema"]["properties"]["call_back"]["type"], "boolean")
+        self.assertEqual(callback_tool()["name"], "callback_when_answered")
 
     async def test_voice_endpoints(self):
         runner, port, _ = await aapi.start_api(self.svc, token="tok", write_file=False)

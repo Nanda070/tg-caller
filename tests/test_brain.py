@@ -155,6 +155,47 @@ class BrainTest(unittest.IsolatedAsyncioTestCase):
         _, said, _ = await self.run_turn(Brain(client=cl), "do x")
         self.assertEqual(said, ["Sure thing.", "Passing it to the session."])
 
+    async def test_ack_without_tool_auto_dispatches_once(self):
+        cl = FakeClient(text_turn("Ok, passing it to the session."), text_turn("Sent it, waiting."),
+                        text_turn("Just chatting here."))
+        b = Brain(client=cl)
+        reply, said, tasks = await self.run_turn(b, "tell the session the voice is good")
+        self.assertEqual(tasks, ["tell the session the voice is good"])
+        self.assertEqual(b.dispatched, 1)
+        _, _, tasks = await self.run_turn(b, "ok")          # later claim: already dispatched, no second task
+        self.assertEqual(tasks, [])
+        b2 = Brain(client=FakeClient(text_turn("Just chatting here.")))
+        _, _, tasks = await self.run_turn(b2, "how are you")  # no claim: nothing
+        self.assertEqual(tasks, [])
+
+    async def test_auto_dispatch_not_when_tool_called_and_rolled_back_on_restore(self):
+        cl = FakeClient(*[(["Passing it on."], [NS(type="text", text="Passing it on."),
+                          NS(type="tool_use", id="t1", name="dispatch_task", input={"summary": "do x"})])])
+        b = Brain(client=cl)
+        _, _, tasks = await self.run_turn(b, "do x")
+        self.assertEqual(tasks, ["do x"])                    # the tool's own task, not a second auto one
+        b2 = Brain(client=FakeClient(text_turn("Passing it on.")))
+        snap = b2.snapshot()
+        await self.run_turn(b2, "do y")
+        self.assertEqual(b2.dispatched, 1)
+        b2.restore(snap)                                      # speculative turn dropped: counters roll back
+        self.assertEqual(b2.dispatched, 0)
+
+    async def test_callback_tool_needs_a_dispatched_task(self):
+        cb = lambda n: (["ok."], [NS(type="text", text="ok."), NS(type="tool_use", id=n, name="callback_when_answered", input={})])
+        b = Brain(client=FakeClient(cb("c1"), text_turn("fine."), cb("c2")))
+        ev = []
+
+        async def on_s(s): pass
+        async def on_t(t, **kw): ev.append((t, kw))
+        await b.respond("call me back", on_s, on_t)
+        self.assertEqual(ev, [])                              # nothing dispatched yet: no callback event
+        self.assertIn("nothing was passed", b._pending_tool_results[0]["content"])
+        b.dispatched = 1
+        await b.respond("and call me back", on_s, on_t)
+        await b.respond("call me back", on_s, on_t)
+        self.assertEqual(ev, [("", {"call_back": True})])
+
     async def test_ack_phrases_without_dispatch_are_not_dropped(self):
         cl = FakeClient(text_turn("Bye for now. Talk later, bye."))
         _, said, _ = await self.run_turn(Brain(client=cl), "bye")

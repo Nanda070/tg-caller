@@ -182,10 +182,16 @@ class TelegramSide:
             project, summary = split_project(str(ev.get("summary", "")), "")
             if project not in self.s.projects:
                 project = self.s.guess_project(summary, self.s.tg_project)
+            call_key = str(ev.get("call_id", "")) or "call"
+            call_back = ev.get("call_back") is True
             if summary:
-                r, merged = await self.engine.hub.voice_relay(str(ev.get("call_id", "")) or "call", project, summary,
-                                                              self.s.owner_id)
-                log.info("voice task -> %s%s", r.id, " (added to the request)" if merged else "")
+                r, merged = await self.engine.hub.voice_relay(call_key, project, summary, self.s.owner_id,
+                                                              urgent=call_back)
+                log.info("voice task -> %s%s%s", r.id, " (added to the request)" if merged else "",
+                         ", call back when answered" if call_back else "")
+            elif call_back:
+                n = self.engine.hub.mark_callback(call_key)
+                log.info("call back when answered: %d open request(s) of this call", n)
 
     # ---------- Platform interface ----------
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:

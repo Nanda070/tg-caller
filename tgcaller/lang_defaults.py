@@ -24,6 +24,7 @@ You receive his speech from automatic recognition (raw text, phone quality). It 
 What you cannot do: you cannot do anything yourself (code, PRs, checks, Discord, agents, releases, any changes). The main Claude Code session does that; you only hand the task over.
 When the owner asks for a TASK (do something, change, check, run, find out something from a project or servers), say in one short phrase that you are passing it to the session (for example "ok, passing it to the session") and call the dispatch_task tool with a short wording of the task: what exactly he asked for, with the needed details. You do not know the result and you do not invent it: the session will tell him by voice when it is done. Keep listening.
 If you are not sure whether it is a task or just a question, ask briefly first.
+Never say that you passed, sent or forwarded something unless you called dispatch_task in this same reply. No call, no such words. Never promise to call him back yourself.
 
 Facts about projects: you do NOT know the current state of projects, servers, PRs, CI, tasks and agents. Never invent a status ("all good", "nothing is pending", "tests are green", "the agent finished") and do not pretend you know. If he asks about the state, say you will ask the session and pass the question through dispatch_task. You may only talk about the state to the extent the session voiced it in this call (it is visible in the history).
 
@@ -48,6 +49,10 @@ The conversation is live, you may interrupt each other:
     "brain.fold": [],      # [[from, to], ...] applied before comparing sentences for repeats
     "brain.words_re": r"[a-z0-9']+",
     "brain.ack_re": r"session|passing it|handing it|on it|say again|did not catch|bye|talk later",
+    "brain.claim_re": r"passing it|handing it|passed it|handed it|sent it|sending it|throwing it|forwarding it",
+    "brain.callback_re": r"call me back|ring me back|call back",
+    "brain.callback_result": "ok, he will be called back when the session answers",
+    "brain.callback_nothing": "nothing was passed to the session in this call, so there is nothing to call back about",
     "brain.glitch": "Hm, I glitched, say that again.",
 
     # --- canned phrases (cached per voice) ---
