@@ -136,6 +136,30 @@ class BrainTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(msgs[2]["content"][0]["tool_use_id"], "tu1")
         self.assertEqual(msgs[2]["content"][1]["type"], "text")
 
+    async def test_dispatch_turn_says_one_ack_only(self):
+        # regression: "ok, passing it to the session" restated in other words (acks skip the repeat filter)
+        text = "Ok, passing it to the session. I will ask the session about the status. Asking the session now."
+        blocks = [NS(type="text", text=text),
+                  NS(type="tool_use", id="tu1", name="dispatch_task", input={"summary": "status"})]
+        cl = FakeClient(([text[:40], text[40:]], blocks))
+        reply, said, tasks = await self.run_turn(Brain(client=cl), "what is the status")
+        self.assertEqual(said, ["Ok, passing it to the session."])
+        self.assertEqual(reply, "Ok, passing it to the session.")
+        self.assertEqual(tasks, ["status"])
+
+    async def test_dispatch_turn_with_plain_first_sentence_speaks_first_ack(self):
+        text = "Sure thing. Passing it to the session. Handing it to the session again."
+        blocks = [NS(type="text", text=text),
+                  NS(type="tool_use", id="tu1", name="dispatch_task", input={"summary": "x"})]
+        cl = FakeClient(([text], blocks))
+        _, said, _ = await self.run_turn(Brain(client=cl), "do x")
+        self.assertEqual(said, ["Sure thing.", "Passing it to the session."])
+
+    async def test_ack_phrases_without_dispatch_are_not_dropped(self):
+        cl = FakeClient(text_turn("Bye for now. Talk later, bye."))
+        _, said, _ = await self.run_turn(Brain(client=cl), "bye")
+        self.assertEqual(said, ["Bye for now.", "Talk later, bye."])
+
     async def test_session_say_is_noted_once(self):
         cl = FakeClient(text_turn("Okay."), text_turn("Yeah."))
         brain = Brain(client=cl)

@@ -284,6 +284,24 @@ class Brain:
         return True
 
     async def _stream(self, kwargs, buf, spoken, first, t0, on_sentence):
+        """Stream one reply, speaking sentences as they come, with one exception: ack phrases ("passing it to the
+        session") after the first sentence are held until the message is complete. A turn that calls dispatch_task
+        gets ONE ack in total (the model likes to restate it in other words, which the repeat filter lets through
+        because acks may repeat); any other turn gets them as normal."""
+        held: list[str] = []
+        acked = False  # an ack phrase was spoken in this reply
+
+        async def emit(s: str) -> None:
+            nonlocal acked
+            is_ack = bool(lang.rx("brain.ack_re").search(s))
+            if spoken and (acked or is_ack):
+                held.append(s)
+                return
+            if self._fresh(s):
+                spoken.append(s)
+                acked = acked or is_ack
+                await on_sentence(s)
+
         async with self.client.messages.stream(**kwargs) as stream:
             async for chunk in stream.text_stream:
                 if first and chunk:
@@ -293,13 +311,23 @@ class Brain:
                 sentences, buf = split_sentences(buf, first_clause=0 if spoken else FIRST_CLAUSE_MIN)
                 for s in sentences:
                     s = clean_for_speech(s)
-                    if s and self._fresh(s):
-                        spoken.append(s)
-                        await on_sentence(s)
+                    if s:
+                        await emit(s)
             msg = await stream.get_final_message()
         for s in split_sentences(buf, final=True)[0]:
             s = clean_for_speech(s)
-            if s and self._fresh(s):
+            if s:
+                await emit(s)
+        dispatched = any(b.type == "tool_use" and b.name == "dispatch_task" for b in msg.content)
+        if dispatched:
+            if held and not acked:
+                held = held[:1]  # no ack spoken yet: the first held one is it
+            else:
+                held = []
+            if held:
+                log.info("brain: dispatch turn, extra ack phrases dropped")
+        for s in held:
+            if self._fresh(s):
                 spoken.append(s)
                 await on_sentence(s)
         return msg
