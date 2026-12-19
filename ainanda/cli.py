@@ -249,6 +249,11 @@ def main(argv=None) -> None:
     ho.add_argument("relay_id")
     ho.add_argument("to")
     ho.add_argument("--note", default="")
+    # --project/--session work after the command too (`ainanda listen --project x`);
+    # SUPPRESS keeps a value given before the command when it is not repeated after it.
+    for sp in sub.choices.values():
+        sp.add_argument("--project", default=argparse.SUPPRESS, help="same as --project before the command")
+        sp.add_argument("--session", default=argparse.SUPPRESS, help="same as --session before the command")
     a = p.parse_args(argv)
     ident = Identity(a.project, a.session)
     cid = ident.key

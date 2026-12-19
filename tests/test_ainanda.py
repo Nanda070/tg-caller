@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -551,6 +552,35 @@ class HookE2E(ApiTests):
             self.assertTrue(c.busy)
             await hook("stop", {"session_id": "S9"})
             self.assertFalse(c.busy)
+
+
+class CliProjectOption(unittest.TestCase):
+    """--project/--session are accepted before and after the command."""
+
+    def run_listen(self, argv):
+        from ainanda import cli
+        seen = {}
+
+        def fake_identity(project, session):
+            seen["project"], seen["session"] = project, session
+            return NS(key=f"{project}-x")
+
+        with mock.patch.object(cli, "Identity", fake_identity), \
+                mock.patch.object(cli, "listen", lambda ident, max_s=0: 0):
+            with self.assertRaises(SystemExit):
+                cli.main(argv)
+        return seen
+
+    def test_before_command(self):
+        self.assertEqual(self.run_listen(["--project", "a", "listen"]), {"project": "a", "session": ""})
+
+    def test_after_command(self):
+        self.assertEqual(self.run_listen(["listen", "--project", "a", "--session", "s1"]),
+                         {"project": "a", "session": "s1"})
+
+    def test_before_kept_when_not_repeated(self):
+        self.assertEqual(self.run_listen(["--project", "a", "--session", "s1", "listen", "--max", "1"]),
+                         {"project": "a", "session": "s1"})
 
 
 if __name__ == "__main__":
