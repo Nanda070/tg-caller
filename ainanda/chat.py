@@ -134,6 +134,12 @@ class ChatBrain:
         projects = sorted(self.s.projects) or [self.s.default_project]
         return [
             {
+                "name": "say",
+                "description": lang.t("chat.tool_say"),
+                "input_schema": {"type": "object", "properties": {"text": {"type": "string"}},
+                                 "required": ["text"], "additionalProperties": False},
+            },
+            {
                 "name": "relay_to_session",
                 "description": lang.t("chat.tool_relay"),
                 "input_schema": {
@@ -153,6 +159,11 @@ class ChatBrain:
                 "description": lang.t("chat.tool_react"),
                 "input_schema": {"type": "object", "properties": {"emoji": {"type": "string"}},
                                  "required": ["emoji"], "additionalProperties": False},
+            },
+            {
+                "name": "stay_silent",
+                "description": lang.t("chat.tool_silent"),
+                "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             },
         ]
 
@@ -185,6 +196,7 @@ class ChatBrain:
             return Decision(skipped="budget")
         kwargs = dict(model=self.s.model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text()),
                       messages=[{"role": "user", "content": self.render(t)}], tools=self.tools(),
+                      tool_choice={"type": "any"},
                       thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
         try:
             msg = await self.client.messages.create(**kwargs)
@@ -197,10 +209,14 @@ class ChatBrain:
                 raise
         self.budget.add(getattr(msg, "usage", None))
         d = Decision()
-        texts = []
+        texts, free = [], []
         for b in msg.content:
             if b.type == "text" and b.text.strip():
-                texts.append(b.text)
+                free.append(b.text)
+            elif b.type == "tool_use" and b.name == "say":
+                txt = str((b.input or {}).get("text", "")).strip()
+                if txt:
+                    texts.append(txt)
             elif b.type == "tool_use" and b.name == "relay_to_session":
                 inp = b.input or {}
                 kind = str(inp.get("kind", "question"))
@@ -214,6 +230,10 @@ class ChatBrain:
                     d.relays.append({"project": proj, "kind": kind, "summary": summary})
             elif b.type == "tool_use" and b.name == "react":
                 d.react = str((b.input or {}).get("emoji", "")).strip()[:16]
+        if free and not any(b.type == "tool_use" for b in msg.content):
+            texts = free  # no tool call at all (tool_choice was refused): plain text is the reply
+        elif free:
+            log.info("haiku: free text dropped, only say is posted: %r", " ".join(free)[:160])
         if getattr(msg, "stop_reason", None) == "max_tokens" and not d.relays:
             log.warning("haiku: reply cut at max_tokens, not posted")
             texts = []

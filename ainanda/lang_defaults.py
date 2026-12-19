@@ -54,6 +54,8 @@ Always:
     "chat.sign_re": r"\n?\s*[-—–]\s*(ai)\s*nanda\s*$",
     "chat.tool_relay": "Pass a task (only from Nanda), a question or info to the project's coordinator session. The session answers and its answer is posted in this same chat.",
     "chat.tool_relay_summary": "What is needed from the session, with all details from the messages (who asks, what exactly, links/numbers).",
+    "chat.tool_say": "The ONLY way to write to the chat: the exact line the person reads, in AI Nanda's voice. No notes about the person or the message, no 'Answer:'.",
+    "chat.tool_silent": "Write nothing (the message is not for you and needs no reaction).",
     "chat.tool_react": "Put an emoji reaction on the person's last message (instead of an 'ok' reply or together with a reply).",
     "chat.render.where": "Where: {label}. Default project for relay: {project}. Now {now}.",
     "chat.render.open": "Open requests in the session from this chat (no answer yet):",

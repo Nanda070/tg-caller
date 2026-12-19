@@ -56,9 +56,13 @@ class FakeAnthropic:
     async def create(self, **kw):
         self.calls.append(kw)
         blocks = []
-        for kind, val in (self.scripts.pop(0) if self.scripts else [("text", "ok")]):
+        for kind, val in (self.scripts.pop(0) if self.scripts else [("say", "ok")]):
             if kind == "text":
                 blocks.append(NS(type="text", text=val))
+            elif kind == "say":
+                blocks.append(NS(type="tool_use", name="say", input={"text": val}, id="t0"))
+            elif kind == "silent":
+                blocks.append(NS(type="tool_use", name="stay_silent", input={}, id="t3"))
             elif kind == "relay":
                 blocks.append(NS(type="tool_use", name="relay_to_session", input=val, id="t1"))
             elif kind == "react":
@@ -293,7 +297,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(self.s.debounce_s * 3)
 
     async def test_small_talk_answered_by_itself(self):
-        e = self.engine([("text", "fine — cutting the release")])
+        e = self.engine([("say", "fine — cutting the release")])
         await e.incoming(self.msg("how are you?"))
         await self.settle()
         self.assertEqual(self.disc.sent, [(GEN, "fine - cutting the release", None)])
@@ -303,8 +307,22 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kw["system"][0]["cache_control"], {"type": "ephemeral"})
         self.assertIn("alex", kw["messages"][0]["content"])
 
+    async def test_free_text_dropped_when_say_used(self):
+        e = self.engine([("text", "thinking out loud"), ("say", "the real answer")])
+        await e.incoming(self.msg("hello?"))
+        await self.settle()
+        self.assertEqual(self.disc.sent, [(GEN, "the real answer", None)])
+
+    async def test_stay_silent_posts_nothing(self):
+        e = self.engine([("text", "should not appear"), ("silent", None)])
+        await e.incoming(self.msg("talking to someone else"))
+        await self.settle()
+        self.assertEqual(self.disc.sent, [])
+        self.assertEqual(self.disc.reacts, [])
+        self.assertEqual(self.ai.calls[0]["tool_choice"], {"type": "any"})
+
     async def test_burst_is_debounced_into_one_call(self):
-        e = self.engine([("text", "yep")])
+        e = self.engine([("say", "yep")])
         await e.incoming(self.msg("listen", mid="m1"))
         await e.incoming(self.msg("who is doing P.2?", mid="m2"))
         await self.settle()
@@ -324,7 +342,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((ev["type"], ev["kind"], ev["source"]), ("relay", "info", "note"))
 
     async def test_task_from_non_owner_becomes_question(self):
-        e = self.engine([("text", "let me ask the session, but Nanda decides"),
+        e = self.engine([("say", "let me ask the session, but Nanda decides"),
                          ("relay", {"project": "my-app", "kind": "task", "summary": "alex asks to merge #990"})])
         await e.incoming(self.msg("merge #990"))
         await self.settle()
@@ -333,7 +351,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("m1", "⏳"), self.disc.reacts)  # no session open: queued, visible to the person
 
     async def test_relay_round_trip_and_followup_to_same_session(self):
-        e = self.engine([("text", "passed it to the session"),
+        e = self.engine([("say", "passed it to the session"),
                          ("relay", {"project": "my-app", "kind": "task", "summary": "release 1.3.4"})])
         sess = self.hub.register("my-app", "C:/code/my-app", 1, 1)
         q = self.hub.connect(sess)
@@ -363,7 +381,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_loop_guard(self):
         self.s.bot_reply_limit = 2
-        e = self.engine(*[[("text", f"answer {i}")] for i in range(5)])
+        e = self.engine(*[[("say", f"answer {i}")] for i in range(5)])
         for i in range(4):
             await e.incoming(self.msg(f"other bot {i}", author="100000000000000005", name="Other Bot", mid=f"b{i}",
                                       author_is_bot=True))
@@ -381,7 +399,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((r.author_id, r.kind), (OWNER, "task"))
 
     async def test_telegram_text_and_voice_delivery(self):
-        e = self.engine([("text", "will look")])
+        e = self.engine([("say", "will look")])
         await e.incoming(Msg("telegram", "owner", "5", OWNER, "Nanda", "how is the build?"))
         await self.settle()
         self.assertEqual(self.tg.sent, [("owner", "will look", None)])
