@@ -1,9 +1,11 @@
 """`uv run tgcall-shortcuts --install`: Start menu + desktop shortcuts to switch the call service on and off.
 
-    "Calls - on"   cmd /c "python -m tgcaller.serve --resident > run\\serve.out 2>&1"   (minimized, models stay loaded)
+    "Calls - on"   wscript tgcaller/launch_hidden.vbs python.exe run\\serve.out   (no window at all, models stay loaded)
+                  = hidden cmd /c "python -m tgcaller.serve --resident > run\\serve.out 2>&1"
     "Calls - off"  pythonw -m tgcaller.serve --stop       (POST /shutdown, waits until it is gone)
 
-"on" goes through cmd.exe with the output redirected: the service needs valid std handles (ntgcalls' ffmpeg child
+"on" goes through cmd.exe with the output redirected, started hidden by wscript (a cmd shortcut keeps an empty
+console window on screen even when minimized): the service needs valid std handles (ntgcalls' ffmpeg child
 inherits them; started under pythonw the calls had no outgoing audio). tgcaller.serve also redirects them itself.
 The shortcut names and descriptions come from the language pack (keys `shortcuts.*`).
 (":" is not allowed in Windows file names, hence " - ".) No autostart: the service runs only when switched on.
@@ -16,6 +18,7 @@ import argparse
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from . import lang
 from .config import ROOT, RUN_DIR
@@ -26,11 +29,15 @@ def _python() -> str:
     return str(exe if exe.exists() else sys.executable)
 
 
+VBS = ROOT / "tgcaller" / "launch_hidden.vbs"
+
+
 def on_command() -> tuple[str, str]:
-    """(target, arguments) of "Calls - on": cmd.exe running the service with stdout/stderr in run/serve.out."""
+    """(target, arguments) of "Calls - on": wscript running launch_hidden.vbs, which starts cmd.exe (window style 0)
+    with the service's stdout/stderr redirected to run/serve.out."""
     out = RUN_DIR / "serve.out"
-    return (os.environ.get("ComSpec") or "cmd.exe",
-            f'/c ""{_python()}" -m tgcaller.serve --resident > "{out}" 2>&1"')
+    wscript = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "wscript.exe"
+    return str(wscript), f'"{VBS}" "{_python()}" "{out}"'
 
 
 def shortcuts() -> list[tuple[str, str, str, str, str]]:

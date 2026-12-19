@@ -118,7 +118,7 @@ Only one process may hold the session file. While the service runs, `tgcall "tex
 ## The service and its local API
 
 ```powershell
-uv run tgcall-shortcuts --install    # Start-menu/desktop shortcuts "Calls - on" / "Calls - off" (minimized console, output in `run/serve.out`)
+uv run tgcall-shortcuts --install    # Start-menu/desktop shortcuts "Calls - on" / "Calls - off" (no window, output in `run/serve.out`)
 uv run tgcall-serve                  # run in a window; Ctrl+C stops
 uv run tgcall-serve --resident       # keep models loaded (what the "on" shortcut does)
 uv run tgcall-serve --lazy           # light mode: load models when a call starts, unload after
@@ -311,7 +311,7 @@ No Telegram, GPU, models or network are needed for the unit tests (a few suites 
 | exit code 3 | not logged in (`uv run tgcall-login`), or another process holds `tgcaller.session` (stop the service or use it) |
 | exit code 4 | `.env` incomplete (`TG_API_ID`, `TG_API_HASH`, `TG_TARGET`) |
 | no ring / call fails | main account must allow calls from the second one and have it in contacts; calls not disabled |
-| no sound from the bot, but STT/brain/TTS work in the log | the service was started without valid std handles (`pythonw`): ntgcalls' ffmpeg child gets no output. The service now redirects fd 1/2 to `run/serve.out` itself, and the "Calls - on" shortcut starts it through `cmd.exe /c "<python> -m tgcaller.serve --resident > run\serve.out 2>&1"`; re-run `uv run tgcall-shortcuts --install` to update old shortcuts. Otherwise: ffmpeg on `PATH`? see `tgcall.log`; the voice file may be missing → edge-tts fallback (needs internet) |
+| no sound from the bot, but STT/brain/TTS work in the log | the service was started without valid std handles (`pythonw`): ntgcalls' ffmpeg child gets no output. The service now redirects fd 1/2 to `run/serve.out` itself, and the "Calls - on" shortcut starts it through `wscript.exe tgcaller/launch_hidden.vbs`, which runs `cmd.exe /c "<python> -m tgcaller.serve --resident > run\serve.out 2>&1"` fully hidden (a plain cmd shortcut left an empty console window on screen); re-run `uv run tgcall-shortcuts --install` to update old shortcuts. Otherwise: ffmpeg on `PATH`? see `tgcall.log`; the voice file may be missing → edge-tts fallback (needs internet) |
 | bot answers too fast / interrupts you | raise `silence_s` / `eot_unfinished_s`; in a noisy room raise `min_rms` and `barge_min_rms` |
 | bot does not stop when you interrupt | lower `barge_min_rms`; check `barge_in = true` |
 | GPU STT does not start | falls back to CPU automatically; set `stt_device = "cpu"` to skip the attempt; GPU load takes 10-60 s |
