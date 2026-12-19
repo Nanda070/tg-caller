@@ -39,7 +39,7 @@ class FakeTr:
     loaded = False
     def load(self): self.loaded = True
     def unload(self): self.loaded = False
-    def transcribe(self, audio): return "привет мир" if len(audio) else ""
+    def transcribe(self, audio): return "hello world" if len(audio) else ""
 
 
 def wav(name):
@@ -71,7 +71,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             p.start()
             self.addCleanup(p.stop)
         self.be, self.tr = FakeBackend(), FakeTr()
-        self.svc = service.Service(Config(1, "h", "me", "v", busy_text="занят", silence_s=0.5, eot_unfinished_s=0.5), self.be, self.tr)
+        self.svc = service.Service(Config(1, "h", "me", "v", busy_text="busy", silence_s=0.5, eot_unfinished_s=0.5), self.be, self.tr)
         await self.svc.start()
         self.runner, self.port, self.token = await api.start_api(self.svc, write_file=False)
         self.s = aiohttp.ClientSession(headers={"Authorization": f"Bearer {self.token}"})
@@ -124,7 +124,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.svc.set_busy(True, notify=True)
         await self.be.on_incoming(TARGET)
         self.assertIn(("decline", TARGET, True), self.be.log)
-        self.assertIn(("text", TARGET, "занят"), self.be.log)
+        self.assertIn(("text", TARGET, "busy"), self.be.log)
         n = len([x for x in self.be.log if x[0] == "text"]); await self.be.on_incoming(TARGET)
         self.assertEqual(n, len([x for x in self.be.log if x[0] == "text"]))  # cooldown
         self.assertIsNone(self.svc.call)
@@ -141,9 +141,9 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         evs = await self.events(2)
         types = [e["type"] for e in evs]
         self.assertEqual(types[:2], ["call_started", "transcript"])
-        self.assertEqual(evs[1]["text"], "привет мир")
+        self.assertEqual(evs[1]["text"], "hello world")
         cid = evs[1]["call_id"]
-        st, d = await self.post("/say", text="Готово")
+        st, d = await self.post("/say", text="Done")
         self.assertEqual(st, 200)
         await asyncio.sleep(0.4)
         self.assertIn(("play", "say"), self.be.log)
@@ -165,7 +165,7 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
             for i in range(0, len(chunk), 1920):
                 self.be.on_frame(TARGET, chunk[i:i + 1920])
         await asyncio.sleep(1.2)
-        self.assertEqual([x for x in self.be.log if x == ("play", "keep")].__len__(), 1)  # exactly one "секунду"
+        self.assertEqual([x for x in self.be.log if x == ("play", "keep")].__len__(), 1)  # exactly one "one sec"
 
     async def test_remote_hangup_ends_call(self):
         await self.be.on_incoming(TARGET)
@@ -175,20 +175,20 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(("leave", TARGET), self.be.log)
 
     async def test_outgoing_call(self):
-        st, d = await self.post("/call", text="привет", wait=True)
+        st, d = await self.post("/call", text="hello", wait=True)
         self.assertEqual((st, d["status"], d["exit"]), (200, "answered", 0))
         self.assertIn(("place", TARGET), self.be.log)
         self.assertIn(("leave", TARGET), self.be.log)
         self.be.place_result = "no_answer"
-        st, d = await self.post("/call", text="привет", wait=True)
+        st, d = await self.post("/call", text="hello", wait=True)
         self.assertEqual((d["status"], d["exit"]), ("no_answer", 2))
         self.assertIsNone(self.svc.call)
 
     async def test_outgoing_listen_then_second_call_rejected(self):
-        st, d = await self.post("/call", text="привет", listen=True)
+        st, d = await self.post("/call", text="hello", listen=True)
         self.assertEqual(d["status"], "answered")
         self.assertIn(("record", TARGET), self.be.log)
-        self.assertEqual((await self.post("/call", text="ещё"))[0], 409)
+        self.assertEqual((await self.post("/call", text="again"))[0], 409)
         self.assertEqual((await self.post("/hangup"))[0], 200)
 
     async def test_cli_uses_service(self):

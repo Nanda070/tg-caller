@@ -21,22 +21,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests.bench_asr import wer  # noqa: E402
-from tgcaller import stt, voices  # noqa: E402
+from tgcaller import lang, stt, voices  # noqa: E402
 from tgcaller.speechtext import speakable  # noqa: E402
 
 OUT = ROOT / "recordings" / "samples" / "v2"
-FIRST = "Угу, слушаю."
-LINES = [
-    "Здорово! Да норм всё, чё как сам?",
-    "Слушай, короче, глянул логи: билд упал на тестах. Ща поправлю и закину пиар.",
-    "Хз, братан, по-моему это баг в настройках. Повтори, что сделать?",
-]
+FIRST = lang.t("bench.voice_first")  # language pack: bench.voice_*
+LINES = lang.lst("bench.voice_lines")
 DEFAULT = (["silero:aidar", "silero:eugene", "silero:baya", "silero:kseniya", "silero:xenia", "silero5:eugene",
             "silero5:aidar"]
            + [f"silerocis:{v}" for v in ("dmitriy", "igor", "roman", "alexandr", "eduard", "bogdan", "marat",
                                          "ekaterina", "oksana", "vika")]
            + ["piper:dmitri", "piper:ruslan", "piper:denis"])
-VOWELS = re.compile(r"[аеёиоуыэюяАЕЁИОУЫЭЮЯ]")
+VOWELS = re.compile(lang.t("bench.vowels"))
 
 
 def to16k(pcm: np.ndarray, sr: int) -> np.ndarray:
@@ -98,7 +94,7 @@ def main() -> None:
                 pcm, sr, _ = voices.timed_synth(eng, speakable(line))
                 parts.append(pcm)
                 x = to16k(pcm, sr)
-                e, n = wer(line.replace("пиар", "пиар"), asr.transcribe(x))
+                e, n = wer(line, asr.transcribe(x))
                 errs, words = errs + e, words + n
                 syl += len(VOWELS.findall(speakable(line)))
                 sp += speech_s(x)
@@ -116,10 +112,10 @@ def main() -> None:
             eng.unload()
         except Exception as e:  # noqa: BLE001
             print(f"!! {spec}: {type(e).__name__}: {e}", flush=True)
-    print(f"\nrate {rate}\n| голос | первый звук | слогов/с | интонация F0 (полутона) | WER обратного распознавания | загрузка |")
+    print(f"\nrate {rate}\n| voice | first sound | syllables/s | intonation F0 (semitones) | round-trip WER | load |")
     print("|:---|---:|---:|---:|---:|---:|")
     for spec, f, r, f0, w, ld in rows:
-        print(f"| `{spec}` | {f*1000:.0f} мс | {r:.1f} | {f0:.2f} | {w*100:.0f}% | {ld:.1f} с |")
+        print(f"| `{spec}` | {f*1000:.0f} ms | {r:.1f} | {f0:.2f} | {w*100:.0f}% | {ld:.1f} s |")
 
 
 if __name__ == "__main__":

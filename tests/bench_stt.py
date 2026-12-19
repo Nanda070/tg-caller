@@ -1,4 +1,4 @@
-﻿"""Manual benchmark: edge-tts Russian sample -> 48k PCM -> VAD -> faster-whisper (WHISPER_MODEL, default medium).
+"""Manual benchmark: edge-tts Russian sample -> 48k PCM -> VAD -> faster-whisper (WHISPER_MODEL, default medium).
 Run: uv run python tests/bench_stt.py   (needs network once for edge-tts and the model download)"""
 import asyncio
 import os
@@ -10,11 +10,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tgcaller import tts  # noqa: E402
+from tgcaller import lang, tts  # noqa: E402
 from tgcaller.stt import Transcriber  # noqa: E402
 from tgcaller.vad import Segmenter  # noqa: E402
 
-TEXT = "Привет! Запусти тесты и сделай коммит в ветку main, пожалуйста."
+TEXT = lang.t("bench.stt_text")
 
 
 def rss_mb() -> float:

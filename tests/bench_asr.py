@@ -20,42 +20,28 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from tgcaller import stt  # noqa: E402
+from tgcaller import lang, stt  # noqa: E402
 
 BENCH = ROOT / "recordings" / "bench"
 
-PHRASES = [
-    "Привет, как дела?",
-    "Запусти тесты и сделай коммит в main.",
-    "Глянь, что там с CI на последнем PR.",
-    "Смёржи пулл реквест, если всё зелёное.",
-    "Короче, в PhoeCord опять краш при запуске, глянь логи.",
-    "Лан, го потом, я в катке.",
-    "Кинь в дискорд, что релиз будет вечером.",
-    "Проверь, задеплоился ли бот на сервер.",
-    "Сколько сейчас открытых issues на гитхабе?",
-    "Окей, давай, спасибо, пока.",
-    "Слушай, а агент уже закончил с билдом или ещё висит?",
-    "Хз, по-моему там баг в настройках, пофикси пожалуйста.",
-]
+PHRASES = lang.lst("bench.asr_phrases")  # language pack: bench.asr_phrases
 VOICES = [("dm", "ru-RU-DmitryNeural", "+15%"), ("sv", "ru-RU-SvetlanaNeural", "+5%")]
 
 # spelling variants that mean the same word (STT may write English terms in Cyrillic and vice versa)
-ALIASES = {
-    "pr": ["пиар", "пи ар", "пр", "пэ эр", "пул реквест"], "ci": ["си ай", "сиай", "си-ай", "ci/cd"],
-    "main": ["мейн", "майн", "мэйн"], "phoecord": ["фоекорд", "фиокорд", "фокорд", "phoe cord", "фикорд", "фоукорд"],
-    "issues": ["ишью", "ишьюс", "ишьюз", "иссуес", "ишшуз", "issue"], "пулл": ["пул"], "реквест": ["риквест"],
-    "смержи": ["смерджи", "смёрджи", "смерж", "merge"], "лан": ["ладно"], "го": ["go"], "коммит": ["commit", "комит"],
-    "хз": ["хэзэ", "хы зы", "хазе", "ха-зэ", "хазэ", "хазы", "ха зэ"], "окей": ["о'кей", "ок"], "дискорд": ["discord"], "гитхабе": ["github", "гитхаб"], "билдом": ["build", "билд"],
-    "задеплоился": ["задеплоился", "задиплоился", "deploy"],
-}
+ALIASES = lang.table("bench.asr_aliases")
+
+
+def fold(s: str) -> str:
+    for a, b in lang.lst("brain.fold"):  # letter variants that count as the same
+        s = s.replace(a, b)
+    return s
 
 
 def norm(s: str) -> list[str]:
-    s = s.lower().replace("ё", "е")
+    s = fold(s.lower())
     for canon, alts in ALIASES.items():
         for a in sorted(alts, key=len, reverse=True):
-            s = re.sub(rf"(?<!\w){re.escape(a.replace('ё', 'е'))}(?!\w)", canon, s)
+            s = re.sub(rf"(?<!\w){re.escape(fold(a))}(?!\w)", canon, s)
     s = re.sub(r"[^\w\s]", " ", s)
     return s.split()
 

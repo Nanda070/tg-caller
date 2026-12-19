@@ -4,8 +4,8 @@ at once, so the numbers are what turn-taking + STT + TTS add; Haiku adds ~0.6 s 
   end of turn, finished phrase  : his last sound -> transcript, and -> first audio
   end of turn, unfinished phrase: same (should wait ~eot_unfinished_s)
   barge-in soft                  : his voice starts over the bot -> noticed (the bot finishes the sentence)
-  barge-in hard                 : he says "стоп" over the bot -> stop_playback() called (service side; the real
-                                  py-tgcalls stop time is logged in a live call: "звук остановлен за")
+  barge-in hard                 : he says "stop" over the bot -> stop_playback() called (service side; the real
+                                  py-tgcalls stop time is logged in a live call: "audio stopped")
 
 Run:  .venv\\Scripts\\python.exe tests\\bench_turntaking.py [voice]
 """
@@ -23,7 +23,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests.test_brain import FakeClient, text_turn  # noqa: E402
-from tgcaller import config as tgconfig, service, tts, voices  # noqa: E402
+from tgcaller import config as tgconfig, lang, service, tts, voices  # noqa: E402
 from tgcaller.backend import ANSWERED, Backend  # noqa: E402
 from tgcaller.brain import Brain  # noqa: E402
 from tgcaller.config import load_config  # noqa: E402
@@ -90,11 +90,9 @@ async def main(voice: str | None) -> None:
     cfg.backchannel_after_s = 0
     speaker = voices.get_engine("silero5:xenia")  # "his" voice: a different speaker than the bot
     speaker.load()
-    words = ["тестами", "релизом", "сборкой", "логами", "сервером", "плагинами", "агентами", "звонками", "ветками",
-             "доками", "фичами", "багами", "фиксами", "конфигом", "ключами", "голосом", "очередью", "кешем", "сетью",
-             "диском"]  # different every turn: the brain skips repeats
-    client = FakeClient(*[text_turn(f"Ага, понял тебя, сейчас всё подробно расскажу, что там у нас с {w} происходит. ",
-                                    f"Сейчас сделаю с {w}, это быстро. ", f"И потом скажу про {w}.")
+    words = lang.lst("bench.tt_words")  # different every turn: the brain skips repeats
+    r1, r2, r3 = lang.lst("bench.tt_reply")
+    client = FakeClient(*[text_turn(r1.format(w=w), r2.format(w=w), r3.format(w=w))
                           for w in words])
     tmp = Path(tempfile.mkdtemp())
     from tgcaller import brain as brain_mod
@@ -108,8 +106,7 @@ async def main(voice: str | None) -> None:
         await svc._on_incoming(UID)
         q = svc.hub.subscribe()
         res = {}
-        cases = [("finished", "Слушай, глянь логи на сервере."), ("unfinished", "Слушай, я тут подумал, и"),
-                 ("finished", "Запусти тесты пожалуйста."), ("unfinished", "Короче, там надо поправить, потому что")]
+        cases = [tuple(c) for c in lang.lst("bench.tt_cases")]
         for kind, text in cases:
             audio = synth16(speaker, text)
             n0 = len(be.plays)
@@ -137,10 +134,10 @@ async def main(voice: str | None) -> None:
                 await asyncio.sleep(0.05)
             await asyncio.sleep(0.5)
         # barge-in: he talks over a long reply. Soft: onset -> the bot finishes its sentence and drops the rest.
-        # Hard: a stop word ("стоп") -> stop_playback() at once.
+        # Hard: a stop word ("stop") -> stop_playback() at once.
         bar = {"soft": [], "hard": []}
-        for kind, phrase in [("soft", "Слушай, а релиз?"), ("hard", "Нет, нет, нет, нет.")] * 2:
-            audio = synth16(speaker, "Запусти тесты пожалуйста.")
+        for kind, phrase in [("soft", lang.t("bench.tt_soft")), ("hard", lang.t("bench.tt_hard"))] * 2:
+            audio = synth16(speaker, lang.t("bench.tt_over"))
             await feed(be, to_frames(np.concatenate([quiet(0.4), audio, quiet(1.4)])))
             for _ in range(500):
                 if svc.call.speaking:
@@ -174,7 +171,7 @@ async def main(voice: str | None) -> None:
         print(f"{kind}: to transcript {np.mean(tr):.2f}s, to first audio {np.mean(pl):.2f}s (n={len(v)})")
     for kind, v in bar.items():
         if v:
-            what = "onset noticed (bot finishes its sentence)" if kind == "soft" else "'стоп' -> playback stopped"
+            what = "onset noticed (bot finishes its sentence)" if kind == "soft" else "'stop' -> playback stopped"
             print(f"barge-in {kind}: his voice start -> {what}: {np.mean(v)*1000:.0f} ms (n={len(v)})")
 
 

@@ -5,28 +5,57 @@ from pathlib import Path
 
 import numpy as np
 
-from tgcaller import tts, voices
+import os
+
+from tgcaller import lang, tts, voices
 from tgcaller.speechtext import speakable
 
 
 class SpeakableTest(unittest.TestCase):
-    def test_tech_words_and_acronyms(self):
-        self.assertEqual(speakable("Глянул PR, CI зелёный."), "Глянул пи ар, си ай зелёный.")
-        self.assertEqual(speakable("Сделал merge в main через GitHub."), "Сделал мёрдж в мейн через гитхаб.")
-        self.assertIn("фикорд", speakable("PhoeCord обновил"))
-        self.assertEqual(speakable("RMCord"), "ар эм корд")
+    """Default (English) pack: numbers and symbols only; Latin words are left alone."""
 
     def test_numbers_and_versions(self):
-        self.assertEqual(speakable("в 15 часов"), "в пятнадцать часов")
-        self.assertEqual(speakable("релиз 1.3.3."), "релиз один точка три точка три.")
-        self.assertEqual(speakable("50%"), "пятьдесят процентов")
+        self.assertEqual(speakable("at 15 hours"), "at fifteen hours")
+        self.assertEqual(speakable("release 1.3.3."), "release one point three point three.")
+        self.assertEqual(speakable("50%"), "fifty percent")
 
-    def test_no_latin_or_digits_left(self):
-        out = speakable("QuestMaster v2, fix/usrbg-banner, Valorant 2026, ok?")
-        self.assertFalse(any("a" <= ch.lower() <= "z" or ch.isdigit() for ch in out), out)
+    def test_latin_left_alone_by_default(self):
+        self.assertEqual(speakable("Merged the PR via GitHub."), "Merged the PR via GitHub.")
 
-    def test_plain_russian_untouched(self):
-        self.assertEqual(speakable("Ок, кидаю в сессию."), "Ок, кидаю в сессию.")
+
+class LatinModeTest(unittest.TestCase):
+    """`speech.latin = true` with a tiny made-up pack: dictionary words, spelled abbreviations, transliteration."""
+
+    PACK = """
+[speech]
+latin = true
+num_lang = "en"
+silent_e = "e"
+translit = [["sh", "S"], ["a", "A"], ["b", "B"], ["c", "C"], ["d", "D"], ["e", "E"], ["i", "I"], ["m", "M"], ["n", "N"],
+            ["o", "O"], ["r", "R"], ["s", "s"], ["t", "T"], ["u", "U"], ["k", "K"], ["q", "Q"], ["x", "X"]]
+[speech.words]
+pr = "pee-ar"
+github = "git-hub"
+[speech.letters]
+r = "ar"
+m = "em"
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        (Path(self.tmp.name) / "p.toml").write_text(self.PACK, encoding="utf-8")
+        lang.configure(Path(self.tmp.name) / "p.toml")
+
+    def tearDown(self):
+        lang.configure(os.environ.get("TEST_LANG_PACK") or None)
+        self.tmp.cleanup()
+
+    def test_dictionary_and_spelling(self):
+        self.assertEqual(speakable("the PR on GitHub"), "TE pee-ar ON git-hub")
+        self.assertEqual(speakable("RM"), "ar em")
+
+    def test_camel_case_is_split(self):
+        self.assertEqual(speakable("PrMaker"), "pee-ar MAKER")  # known word + transliterated rest
 
 
 class VoiceSpecTest(unittest.TestCase):

@@ -43,42 +43,42 @@ def text_turn(*chunks):
 
 class SplitTest(unittest.TestCase):
     def test_basic(self):
-        s, rest = split_sentences("Привет! Как дела? Нор")
-        self.assertEqual(s, ["Привет!", "Как дела?"])
-        self.assertEqual(rest, "Нор")
+        s, rest = split_sentences("Hello! How are you? Fi")
+        self.assertEqual(s, ["Hello!", "How are you?"])
+        self.assertEqual(rest, "Fi")
 
     def test_waits_at_buffer_end(self):
-        s, rest = split_sentences("Версия 3.")  # could be "3.5": do not cut yet
-        self.assertEqual((s, rest), ([], "Версия 3."))
-        s, rest = split_sentences("Версия 3.", final=True)
-        self.assertEqual(s, ["Версия 3."])
+        s, rest = split_sentences("Version 3.")  # could be "3.5": do not cut yet
+        self.assertEqual((s, rest), ([], "Version 3."))
+        s, rest = split_sentences("Version 3.", final=True)
+        self.assertEqual(s, ["Version 3."])
 
     def test_decimals_and_files_stay_whole(self):
-        s, rest = split_sentences("Открой main.py и 3.5 раза. Дальше")
-        self.assertEqual(s, ["Открой main.py и 3.5 раза."])
+        s, rest = split_sentences("Open main.py and 3.5 times. Next")
+        self.assertEqual(s, ["Open main.py and 3.5 times."])
 
     def test_flush_and_newline(self):
-        self.assertEqual(split_sentences("раз\nдва", final=True)[0], ["раз", "два"])
+        self.assertEqual(split_sentences("one\ntwo", final=True)[0], ["one", "two"])
 
     def test_long_run_cut_at_comma(self):
-        text = "слово " * 15 + "и, " + "дальше " * 20
+        text = "word " * 15 + "and, " + "next " * 20
         s, rest = split_sentences(text)
         self.assertEqual(len(s), 1)
         self.assertTrue(s[0].endswith(","))
 
     def test_first_clause_cut(self):
-        s, rest = split_sentences("Слушай, я глянул логи, там упал билд", first_clause=12)
-        self.assertEqual(s, ["Слушай, я глянул логи,"])
-        self.assertEqual(rest, "там упал билд")
-        s, rest = split_sentences("Ок, кидаю в сессию", first_clause=12)  # comma too early: wait
+        s, rest = split_sentences("Listen, I checked the logs, the build failed", first_clause=12)
+        self.assertEqual(s, ["Listen, I checked the logs,"])
+        self.assertEqual(rest, "the build failed")
+        s, rest = split_sentences("Ok, passing it to the session", first_clause=12)  # comma too early: wait
         self.assertEqual(s, [])
 
     def test_clean(self):
-        self.assertEqual(clean_for_speech("**Ок** — го `x`"), "Ок , го x".replace(" ,", ","))
+        self.assertEqual(clean_for_speech("**Ok** — go `x`"), "Ok , go x".replace(" ,", ","))
 
 
 class BrainTest(unittest.IsolatedAsyncioTestCase):
-    async def run_turn(self, brain, text="привет"):
+    async def run_turn(self, brain, text="hello"):
         said, tasks = [], []
 
         async def on_s(s): said.append(s)
@@ -87,10 +87,10 @@ class BrainTest(unittest.IsolatedAsyncioTestCase):
         return reply, said, tasks
 
     async def test_streams_sentence_by_sentence(self):
-        cl = FakeClient(text_turn("Здорово! ", "Я тут. ", "Го?"))
+        cl = FakeClient(text_turn("Great! ", "I am here. ", "Go?"))
         reply, said, tasks = await self.run_turn(Brain(client=cl))
-        self.assertEqual(said, ["Здорово!", "Я тут.", "Го?"])
-        self.assertEqual(reply, "Здорово! Я тут. Го?")
+        self.assertEqual(said, ["Great!", "I am here.", "Go?"])
+        self.assertEqual(reply, "Great! I am here. Go?")
         self.assertEqual(tasks, [])
         kw = cl.calls[0]
         self.assertEqual(kw["model"], "claude-haiku-5-5")
@@ -104,31 +104,31 @@ class BrainTest(unittest.IsolatedAsyncioTestCase):
             @property
             def text_stream(self):
                 async def gen():
-                    yield "Первая фраза. "
+                    yield "First phrase. "
                     order.append("after-first-chunk")
-                    yield "Вторая"
+                    yield "Second"
                 return gen()
 
         cl = FakeClient()
-        cl._stream = lambda **kw: Late([], [NS(type="text", text="Первая фраза. Вторая")])
+        cl._stream = lambda **kw: Late([], [NS(type="text", text="First phrase. Second")])
         cl.messages = NS(stream=cl._stream)
         brain = Brain(client=cl)
 
         async def on_s(s): order.append(s)
         async def on_t(t): pass
         await brain.respond("x", on_s, on_t)
-        self.assertEqual(order, ["after-first-chunk"][:0] + ["Первая фраза.", "after-first-chunk", "Вторая"])
+        self.assertEqual(order, ["after-first-chunk"][:0] + ["First phrase.", "after-first-chunk", "Second"])
 
     async def test_task_tool_emits_task_and_keeps_history_valid(self):
-        blocks = [NS(type="text", text="Ок, кидаю в сессию."),
-                  NS(type="tool_use", id="tu1", name="dispatch_task", input={"summary": "запусти тесты и сделай коммит"})]
-        cl = FakeClient((["Ок, кидаю в сессию."], blocks), text_turn("Ага."))
+        blocks = [NS(type="text", text="Ok, passing it to the session."),
+                  NS(type="tool_use", id="tu1", name="dispatch_task", input={"summary": "run the tests and make a commit"})]
+        cl = FakeClient((["Ok, passing it to the session."], blocks), text_turn("Yeah."))
         brain = Brain(client=cl)
-        reply, said, tasks = await self.run_turn(brain, "запусти тесты")
-        self.assertEqual(tasks, ["запусти тесты и сделай коммит"])
-        self.assertEqual(said, ["Ок, кидаю в сессию."])
+        reply, said, tasks = await self.run_turn(brain, "run the tests")
+        self.assertEqual(tasks, ["run the tests and make a commit"])
+        self.assertEqual(said, ["Ok, passing it to the session."])
         # next turn: tool_result must come first in the user message after the tool_use
-        await self.run_turn(brain, "и ещё привет")
+        await self.run_turn(brain, "and hello again")
         msgs = cl.calls[1]["messages"]
         self.assertEqual([m["role"] for m in msgs], ["user", "assistant", "user"])
         self.assertEqual(msgs[1]["content"][1]["type"], "tool_use")
@@ -137,19 +137,19 @@ class BrainTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(msgs[2]["content"][1]["type"], "text")
 
     async def test_session_say_is_noted_once(self):
-        cl = FakeClient(text_turn("Окей."), text_turn("Ага."))
+        cl = FakeClient(text_turn("Okay."), text_turn("Yeah."))
         brain = Brain(client=cl)
-        brain.note("тесты прошли")
-        await self.run_turn(brain, "ну что")
-        self.assertIn("тесты прошли", cl.calls[0]["messages"][0]["content"][-1]["text"])
-        await self.run_turn(brain, "ещё")
-        self.assertNotIn("тесты прошли", cl.calls[1]["messages"][-1]["content"][-1]["text"])
+        brain.note("tests passed")
+        await self.run_turn(brain, "so what")
+        self.assertIn("tests passed", cl.calls[0]["messages"][0]["content"][-1]["text"])
+        await self.run_turn(brain, "again")
+        self.assertNotIn("tests passed", cl.calls[1]["messages"][-1]["content"][-1]["text"])
 
     async def test_history_trim_keeps_valid_start(self):
-        cl = FakeClient(*[text_turn("Ок.") for _ in range(6)])
+        cl = FakeClient(*[text_turn("Ok.") for _ in range(6)])
         brain = Brain(client=cl, history=4)
         for i in range(6):
-            await self.run_turn(brain, f"м{i}")
+            await self.run_turn(brain, f"m{i}")
         msgs = cl.calls[-1]["messages"]
         self.assertLessEqual(len(msgs), 5)
         self.assertEqual(msgs[0]["role"], "user")

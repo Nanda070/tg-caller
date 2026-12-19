@@ -32,9 +32,9 @@ class FastTest(unittest.IsolatedAsyncioTestCase):
                   mock.patch.object(tts, "cleanup", lambda *a: None)]:
             p.start()
             self.addCleanup(p.stop)
-        blocks = [NS(type="text", text="Ок, кидаю в сессию."),
-                  NS(type="tool_use", id="t1", name="dispatch_task", input={"summary": "запустить тесты"})]
-        self.client = FakeClient((["Ок, кидаю ", "в сессию."], blocks), text_turn("Привет. ", "Я тут."))
+        blocks = [NS(type="text", text="Ok, passing it to the session."),
+                  NS(type="tool_use", id="t1", name="dispatch_task", input={"summary": "run the tests"})]
+        self.client = FakeClient((["Ok, passing it ", "to the session."], blocks), text_turn("Hello. ", "I am here."))
         self.be, self.tr = FakeBackend(), FakeTr()
         cfg = Config(1, "h", "me", "v", fast_mode=True, silence_s=0.4, eot_unfinished_s=0.4)  # fixed pause: frames come all at once here
         self.svc = service.Service(cfg, self.be, self.tr, brain_factory=lambda: Brain(client=self.client))
@@ -66,19 +66,19 @@ class FastTest(unittest.IsolatedAsyncioTestCase):
         self.speak_utterance()
         await self.wait_for(lambda: "reply" in self.types())
         evs = {e["type"]: e for e in self.svc.hub._ring}
-        self.assertEqual(evs["transcript"]["text"], "привет мир")
-        self.assertEqual(evs["task"]["summary"], "запустить тесты")
-        self.assertEqual(evs["reply"]["text"], "Ок, кидаю в сессию.")
+        self.assertEqual(evs["transcript"]["text"], "hello world")
+        self.assertEqual(evs["task"]["summary"], "run the tests")
+        self.assertEqual(evs["reply"]["text"], "Ok, passing it to the session.")
         await self.wait_for(lambda: "latency" in self.types())
-        self.assertEqual(SPOKEN, ["Ок, кидаю в сессию."])
+        self.assertEqual(SPOKEN, ["Ok, passing it to the session."])
         self.assertIn(("play", "say"), self.be.log)
         self.assertTrue(self.svc.status()["fast_mode"])
 
     async def test_session_say_is_spoken_and_noted(self):
         await self.be.on_incoming(TARGET)
-        await self.svc.say("Тесты прошли")
-        await self.wait_for(lambda: "Тесты прошли" in SPOKEN)
-        self.assertEqual(self.svc.call.brain._notes, ["Тесты прошли"])
+        await self.svc.say("Tests passed")
+        await self.wait_for(lambda: "Tests passed" in SPOKEN)
+        self.assertEqual(self.svc.call.brain._notes, ["Tests passed"])
 
     async def test_fast_off_uses_filler_path(self):
         svc2 = service.Service(Config(1, "h", "me", "v"), FakeBackend(), FakeTr())
@@ -103,23 +103,23 @@ class FastTest(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(lambda: "reply" in self.types())
         await self.wait_for(lambda: SPOKEN)
         self.assertEqual(len(self.client.calls), 1)  # committed, not asked again
-        self.assertEqual(SPOKEN, ["Ок, кидаю в сессию."])
+        self.assertEqual(SPOKEN, ["Ok, passing it to the session."])
         self.assertEqual([e["type"] for e in self.svc.hub._ring].count("transcript"), 1)
 
     async def test_speculative_turn_dropped_when_speech_resumes(self):
         lens = []
-        self.tr.transcribe = lambda a: (lens.append(len(a)), f"фраза {len(lens)}")[1]
-        self.client.turns[:] = [text_turn("Первый. "), text_turn("Второй. ")]
+        self.tr.transcribe = lambda a: (lens.append(len(a)), f"phrase {len(lens)}")[1]
+        self.client.turns[:] = [text_turn("First. "), text_turn("Second. ")]
         await self.be.on_incoming(TARGET)
         await self.feed(pcm(0.5, 100), pcm(1.0, 6000), pcm(0.3, 100), pause_after=(2,))
-        self.assertEqual(len(self.client.calls), 1)  # speculative turn on "фраза 1"
+        self.assertEqual(len(self.client.calls), 1)  # speculative turn on "phrase 1"
         await self.feed(pcm(0.6, 6000), pcm(0.8, 100))  # the owner kept talking, then stopped
         await self.wait_for(lambda: SPOKEN)
         await asyncio.sleep(0.1)
-        self.assertEqual(SPOKEN, ["Второй."])
+        self.assertEqual(SPOKEN, ["Second."])
         hist = self.svc.call.brain.messages
         self.assertEqual([m["role"] for m in hist], ["user", "assistant"])  # dropped turn rolled back
-        self.assertEqual(hist[0]["content"][-1]["text"], "фраза 2")
+        self.assertEqual(hist[0]["content"][-1]["text"], "phrase 2")
         self.assertGreater(lens[1], lens[0])  # final transcript covers the whole utterance
 
     async def test_brain_failure_speaks_fallback(self):
@@ -127,7 +127,7 @@ class FastTest(unittest.IsolatedAsyncioTestCase):
         await self.be.on_incoming(TARGET)
         self.speak_utterance()
         await self.wait_for(lambda: SPOKEN)
-        self.assertIn("глюкнуло", SPOKEN[0])
+        self.assertIn("glitched", SPOKEN[0])
 
 
 if __name__ == "__main__":

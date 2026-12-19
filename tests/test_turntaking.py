@@ -19,44 +19,42 @@ from tests.test_service import FakeBackend, TARGET, f_phrase, f_prepare, pcm, wa
 
 class TextTest(unittest.TestCase):
     def test_normalize_english_interjections(self):
-        self.assertEqual(normalize("Mm-hmm."), "Угу.")
-        self.assertEqual(normalize("mhm"), "Угу.")
-        self.assertEqual(normalize("Uh-huh"), "Угу.")
-        self.assertEqual(normalize("Aha."), "Ага.")
-        self.assertEqual(normalize("Hello."), "Алло.")
-        self.assertEqual(normalize("A bad boy?"), "Ну, бай-бай?")
-        self.assertEqual(normalize("Bye-bye."), "Пока.")
-        self.assertEqual(normalize("Привет, глянь PR"), "Привет, глянь PR")
+        self.assertEqual(normalize("Mm-hmm."), "Mm-hmm.")
+        self.assertEqual(normalize("mhm"), "Mm-hmm.")
+        self.assertEqual(normalize("Uh-huh"), "Mm-hmm.")
+        self.assertEqual(normalize("Aha."), "Aha.")
+        self.assertEqual(normalize("Hello."), "Hello.")
+        self.assertEqual(normalize("Bye-bye."), "Bye.")
+        self.assertEqual(normalize("Hey, check the PR"), "Hey, check the PR")
 
     def test_filler(self):
-        for t in ("угу", "Ага.", "ну да", "Mm-hmm.", "ага, понял", "Да-да.", ""):
+        for t in ("uh-huh", "Yeah.", "okay okay", "Mm-hmm.", "yeah, ok", "Yes yes.", ""):
             self.assertTrue(is_filler(t), t)
-        for t in ("да, запускай тесты", "угу, а что с релизом?", "привет", "нет"):
+        for t in ("yes, run the tests", "uh-huh, and what about the release?", "hello there", "no"):
             self.assertFalse(is_filler(t), t)
 
     def test_unfinished(self):
-        for t in ("я думаю, что", "слушай, и", "короче", "там надо поправить в", "ну типа,", "ну вот это...",
-                  "смотри, в общем", "потому что"):
+        for t in ("i think that", "listen, and", "basically", "we need to fix it in", "well like,", "well this...",
+                  "look, kind of", "because"):
             self.assertTrue(looks_unfinished(t), t)
-        for t in ("Привет.", "Как дела?", "запусти тесты", "глянь логи пожалуйста", "Пока."):
+        for t in ("Hello.", "How are you?", "run the tests", "check the logs please", "Bye."):
             self.assertFalse(looks_unfinished(t), t)
 
     def test_goodbye(self):
-        self.assertEqual(goodbye("дай отбой мне, ну вот сейчас"), "command")
-        self.assertEqual(goodbye("Клади трубку"), "command")
-        self.assertEqual(goodbye("всё, отключайся"), "command")
-        self.assertEqual(goodbye("не клади трубку"), "")
-        self.assertEqual(goodbye("Ну ладно, пока"), "bye")
-        self.assertEqual(goodbye("A bad boy?"), "bye")
-        self.assertEqual(goodbye("давай, до связи"), "bye")
-        self.assertEqual(goodbye("пока не надо, потом"), "")
-        self.assertEqual(goodbye("запусти тесты"), "")
+        self.assertEqual(goodbye("hang up now, right now"), "command")
+        self.assertEqual(goodbye("End the call"), "command")
+        self.assertEqual(goodbye("ok, disconnect"), "command")
+        self.assertEqual(goodbye("don't hang up"), "")
+        self.assertEqual(goodbye("Well, bye"), "bye")
+        self.assertEqual(goodbye("okay, talk later"), "bye")
+        self.assertEqual(goodbye("later, not now"), "")
+        self.assertEqual(goodbye("run the tests"), "")
 
     def test_stop_words(self):
         from tgcaller.turntaking import is_stop
-        for t in ("Стоп.", "подожди, подожди", "погоди", "заткнись", "Wait."):
+        for t in ("Stop.", "wait, wait", "hold on", "shut up", "Wait."):
             self.assertTrue(is_stop(t), t)
-        for t in ("хорошо", "запусти тесты", "стопка документов"):
+        for t in ("okay", "run the tests", "a stopwatch"):
             self.assertFalse(is_stop(t), t)
 
 
@@ -130,7 +128,7 @@ class CallTest(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
         self.client = FakeClient()
         self.be = CallBackend()
-        self.tr = ScriptTr(["Привет."])
+        self.tr = ScriptTr(["Hey there."])
         kw = dict(fast_mode=True, silence_s=0.5, eot_unfinished_s=1.2, early_stt_s=0.2, barge_min_s=0.2,
                   barge_resume_s=0.5, backchannel_after_s=0)
         kw.update(self.cfg_kw)
@@ -171,15 +169,15 @@ class CallTest(unittest.IsolatedAsyncioTestCase):
 
 class EndOfTurnTest(CallTest):
     async def test_finished_phrase_ends_at_short_pause(self):
-        self.client.turns[:] = [text_turn("Здорово. ")]
-        self.tr.texts = ["Привет."]
+        self.client.turns[:] = [text_turn("Great. ")]
+        self.tr.texts = ["Hey there."]
         await self.say(quiet=0.9)
         await self.wait_for(lambda: self.ev("transcript"))
         self.assertLess(self.ev("transcript")[0]["pause_s"], 0.7)  # ~0.5 s, not 1.2
 
     async def test_unfinished_phrase_waits_longer(self):
-        self.client.turns[:] = [text_turn("Ага. ")]
-        self.tr.texts = ["Слушай, я думаю, что"]
+        self.client.turns[:] = [text_turn("Yeah. ")]
+        self.tr.texts = ["Listen, I think that"]
         await self.say(quiet=0.9)  # 0.9 s pause: a finished phrase would have ended, this one must not
         await asyncio.sleep(0.1)
         self.assertEqual(self.ev("transcript"), [])
@@ -189,8 +187,8 @@ class EndOfTurnTest(CallTest):
 
     async def test_reply_merged_when_he_goes_on_before_audio(self):
         global PLAY_S
-        self.client.turns[:] = [text_turn("Первый ответ. "), text_turn("Общий ответ. ")]
-        self.tr.texts = ["Глянь логи."]
+        self.client.turns[:] = [text_turn("First answer. "), text_turn("Combined answer. ")]
+        self.tr.texts = ["Check the logs."]
         slow = asyncio.Event()
 
         async def slow_speech(text, voice):  # TTS not ready yet when he goes on
@@ -201,17 +199,17 @@ class EndOfTurnTest(CallTest):
         with mock.patch.object(tts, "speech_file", slow_speech):
             await self.say(quiet=0.7)
             await self.wait_for(lambda: len(self.client.calls) == 1)
-            self.tr.texts = ["И релиз тоже."]
+            self.tr.texts = ["And the release too."]
             await self.feed(0.6, 6000)  # he continues before any audio
             await self.wait_for(lambda: self.ev("merged"))
             slow.set()
             await self.feed(0.8, 100)
             await self.wait_for(lambda: len(self.client.calls) == 2)
-        await self.wait_for(lambda: "Общий ответ." in SPOKEN)
+        await self.wait_for(lambda: "Combined answer." in SPOKEN)
         await asyncio.sleep(0.2)
         plays = [x for x in self.be.log if x[0] == "play" and x[1].startswith("say_")]
-        self.assertEqual(len(plays), 1)  # "Первый ответ." was synthesized but never played
-        self.assertEqual(self.user_texts(), ["Глянь логи. И релиз тоже."])
+        self.assertEqual(len(plays), 1)  # "First answer." was synthesized but never played
+        self.assertEqual(self.user_texts(), ["Check the logs. And the release too."])
 
 
 class BargeInTest(CallTest):
@@ -219,32 +217,32 @@ class BargeInTest(CallTest):
         return [x for x in self.be.log if x[0] == "play" and x[1].startswith("say_")]
 
     async def test_he_talks_over_it_finishes_sentence_then_listens(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. ", "Третья фраза. "), text_turn("Понял. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ", "Third phrase. "), text_turn("Got it. ")]
         await self.say(quiet=0.7)
         await self.wait_for(lambda: self.svc.call.speaking)
         await asyncio.sleep(0.1)
-        self.tr.texts = ["Слушай, давай лучше про релиз."]
+        self.tr.texts = ["Listen, let's talk about the release instead."]
         await self.feed(0.5, 6000)  # he talks over the bot (short of the hard limit)
         self.assertTrue(self.ev("barge_in"))
         self.assertNotIn(("stop", TARGET), self.be.log)  # the current sentence is not chopped
         await self.feed(0.8, 100)
         await self.wait_for(lambda: len(self.client.calls) == 2)
-        await self.wait_for(lambda: "Понял." in SPOKEN)
+        await self.wait_for(lambda: "Got it." in SPOKEN)
         await asyncio.sleep(PLAY_S + 0.2)
         self.assertEqual(len(self.plays()), 2)  # first sentence (to its end), then the new answer
         cut = self.svc.call.brain.messages[1]["content"][0]["text"]
-        self.assertIn("Первая фраза.", cut)
-        self.assertNotIn("Вторая", cut)
-        self.assertIn("остаток", cut)
-        self.assertEqual(self.user_texts()[-1], "Слушай, давай лучше про релиз.")  # said during playback, kept
+        self.assertIn("First phrase.", cut)
+        self.assertNotIn("Second", cut)
+        self.assertIn("rest of the reply", cut)
+        self.assertEqual(self.user_texts()[-1], "Listen, let's talk about the release instead.")  # said during playback, kept
 
     async def test_long_speech_over_it_stops_at_once(self):
         global PLAY_S
-        self.client.turns[:] = [text_turn("Очень длинная первая фраза. ", "Вторая. "), text_turn("Ок. ")]
+        self.client.turns[:] = [text_turn("A very long first phrase. ", "Second. "), text_turn("Okay. ")]
         with mock.patch(f"{__name__}.PLAY_S", 3.0):
             await self.say(quiet=0.7)
             await self.wait_for(lambda: self.svc.call.speaking)
-            self.tr.texts = ["Да погоди ты, я говорю про другое вообще."]
+            self.tr.texts = ["No hold on, I mean something else entirely."]
             t0 = time.time()
             await self.feed(1.7, 6000)
             self.assertIn(("stop", TARGET), self.be.log)
@@ -252,21 +250,21 @@ class BargeInTest(CallTest):
             await self.feed(0.8, 100)
             await self.wait_for(lambda: len(self.client.calls) == 2)
         cut = self.svc.call.brain.messages[1]["content"][0]["text"]
-        self.assertIn("перебил тебя на: Очень длинная первая фраза.", cut)
+        self.assertIn("he interrupted you at: A very long first phrase.", cut)
         self.assertTrue(self.ev("barge_latency"))
 
     async def test_stop_word_stops_at_once(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. "), text_turn("Молчу. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. "), text_turn("Quiet. ")]
         with mock.patch(f"{__name__}.PLAY_S", 3.0):
             await self.say(quiet=0.7)
             await self.wait_for(lambda: self.svc.call.speaking)
-            self.tr.texts = ["Стоп."]
+            self.tr.texts = ["Stop."]
             await self.feed(0.4, 6000)
-            await self.feed(0.4, 100)  # pause: early transcript "Стоп." -> stop now
+            await self.feed(0.4, 100)  # pause: early transcript "Stop." -> stop now
             await self.wait_for(lambda: ("stop", TARGET) in self.be.log, timeout=1)
 
     async def test_lone_aga_resumes(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ")]
         await self.say(quiet=0.7)
         await self.wait_for(lambda: self.svc.call.speaking)
         self.tr.texts = ["Mm-hmm."]
@@ -275,12 +273,12 @@ class BargeInTest(CallTest):
         await self.feed(0.8, 100)
         await self.wait_for(lambda: self.ev("barge_resumed"))
         await self.wait_for(lambda: len(self.plays()) >= 2)
-        self.assertEqual(len(self.client.calls), 1)  # "угу" was not sent to the brain
-        self.assertEqual(self.ev("transcript")[-1]["text"], "Угу.")
+        self.assertEqual(len(self.client.calls), 1)  # "uh-huh" was not sent to the brain
+        self.assertEqual(self.ev("transcript")[-1]["text"], "Mm-hmm.")
         self.assertNotIn(("stop", TARGET), self.be.log)
 
     async def test_short_noise_does_not_cut(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ")]
+        self.client.turns[:] = [text_turn("First phrase. ")]
         await self.say(quiet=0.7)
         await self.wait_for(lambda: self.svc.call.speaking)
         await self.feed(0.06, 8000)  # click
@@ -290,32 +288,32 @@ class BargeInTest(CallTest):
 
 class FillerAndByeTest(CallTest):
     async def test_lone_filler_not_answered_unless_asked(self):
-        self.client.turns[:] = [text_turn("Норм, а у тебя как? "), text_turn("Ну и отлично. ")]
+        self.client.turns[:] = [text_turn("Fine, and you? "), text_turn("Well, great. ")]
         self.tr.texts = ["Mm-hmm."]
         await self.say(quiet=0.9)
         await self.wait_for(lambda: self.ev("transcript"))
         await asyncio.sleep(0.2)
         self.assertEqual(len(self.client.calls), 0)
-        self.tr.texts = ["Как дела?"]
+        self.tr.texts = ["How are you?"]
         await self.say(quiet=0.9)
         await self.wait_for(lambda: SPOKEN)
         await asyncio.sleep(1.0)
-        self.tr.texts = ["Ага."]  # now it answers our question
+        self.tr.texts = ["Yeah."]  # now it answers our question
         await self.say(quiet=0.9)
         await self.wait_for(lambda: len(self.client.calls) == 2)
 
     async def test_goodbye_hangs_up_after_reply(self):
-        self.client.turns[:] = [text_turn("Давай, пока. ")]
-        self.tr.texts = ["Дай отбой мне, ну вот сейчас."]
+        self.client.turns[:] = [text_turn("Alright, bye. ")]
+        self.tr.texts = ["Hang up now, right now."]
         await self.say(quiet=0.9)
         await self.wait_for(lambda: self.svc.call is None, timeout=5)
-        self.assertEqual(SPOKEN, ["Давай, пока."])
+        self.assertEqual(SPOKEN, ["Alright, bye."])
         self.assertEqual(self.ev("call_ended")[-1]["reason"], "bot_hangup")
         self.assertIn(("leave", TARGET), self.be.log)
 
     async def test_hang_up_tool(self):
-        self.client.turns[:] = [tool_turn("Ок, на связи.", "hang_up")]
-        self.tr.texts = ["Ну всё, мне бежать надо, созвонимся позже как-нибудь."]
+        self.client.turns[:] = [tool_turn("Ok, talk later.", "hang_up")]
+        self.tr.texts = ["Well, I have to run, we will talk later sometime."]
         await self.say(quiet=0.9)
         await self.wait_for(lambda: self.svc.call is None, timeout=5)
         self.assertEqual(self.ev("call_ended")[-1]["reason"], "bot_hangup")
@@ -326,15 +324,15 @@ class MonologueTest(CallTest):
     cfg_kw = {"max_utt_s": 1.0}
 
     async def test_long_monologue_answered_once(self):
-        self.client.turns[:] = [text_turn("Понял тебя. ")]
-        self.tr.texts = ["кусок"]
+        self.client.turns[:] = [text_turn("Got you. ")]
+        self.tr.texts = ["piece"]
         await self.feed(0.3, 100)
         await self.feed(2.5, 6000)  # cut at 1 s twice: pieces kept, not answered
         await asyncio.sleep(0.1)
         self.assertEqual(len(self.client.calls), 0)
         await self.feed(1.5, 100)
         await self.wait_for(lambda: len(self.client.calls) == 1)
-        self.assertEqual(self.user_texts()[0].count("кусок"), 3)
+        self.assertEqual(self.user_texts()[0].count("piece"), 3)
 
 
 if __name__ == "__main__":
@@ -347,15 +345,15 @@ class PersonaTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Config(1, "h", "me", "silero:eugene").gender, "male")
         self.assertEqual(Config(1, "h", "me", "silero:xenia").gender, "female")
         self.assertEqual(Config(1, "h", "me", "silero:xenia", persona_gender="male").gender, "male")
-        self.assertIn("мужском роде", system_prompt("male"))
-        self.assertNotIn("женском роде", system_prompt("male"))
-        self.assertIn("женском роде", system_prompt("female"))
-        self.assertIn("не придумывай статус", system_prompt())
+        self.assertIn("masculine", system_prompt("male"))
+        self.assertNotIn("feminine", system_prompt("male"))
+        self.assertIn("feminine", system_prompt("female"))
+        self.assertIn("Never invent a status", system_prompt())
 
     async def test_brain_does_not_repeat_itself(self):
-        client = FakeClient(text_turn("По статусам ничего конкретного не висит. ", "Спроси что-нибудь."),
-                            text_turn("Ну я ж говорю. ", "По статусам ничего конкретного не висит. ", "Что ещё?"),
-                            text_turn("Тесты прошли, там все зелёные, можно релизить. ", "Го дальше."))
+        client = FakeClient(text_turn("There is nothing specific pending on the statuses. ", "Ask me something."),
+                            text_turn("Like I said. ", "There is nothing specific pending on the statuses. ", "Anything else?"),
+                            text_turn("Tests passed, all of them green, ready to release now. ", "Go on."))
         b = Brain(client=client)
         out = []
 
@@ -365,17 +363,17 @@ class PersonaTest(unittest.IsolatedAsyncioTestCase):
         async def on_t(_):
             pass
 
-        await b.respond("что там висит?", on_s, on_t)
+        await b.respond("what is pending?", on_s, on_t)
         out.clear()
-        await b.respond("так что висит?", on_s, on_t)
-        self.assertEqual(out, ["Ну я ж говорю.", "Что ещё?"])  # the same statement is not said twice
-        b.note("Тесты прошли, все зелёные, можно релизить.")  # the session said it into the call
+        await b.respond("so what is pending?", on_s, on_t)
+        self.assertEqual(out, ["Like I said.", "Anything else?"])  # the same statement is not said twice
+        b.note("Tests passed, all green, ready to release now.")  # the session said it into the call
         out.clear()
-        await b.respond("а тесты?", on_s, on_t)
-        self.assertEqual(out, ["Го дальше."])
+        await b.respond("what about the tests?", on_s, on_t)
+        self.assertEqual(out, ["Go on."])
 
     async def test_dropped_turn_does_not_count_as_said(self):
-        client = FakeClient(text_turn("Сейчас всё подробно расскажу тебе. "), text_turn("Сейчас всё подробно расскажу тебе. "))
+        client = FakeClient(text_turn("Let me tell you everything in detail now. "), text_turn("Let me tell you everything in detail now. "))
         b = Brain(client=client)
         snap = b.snapshot()
 
@@ -385,15 +383,15 @@ class PersonaTest(unittest.IsolatedAsyncioTestCase):
         async def on_t(_):
             pass
 
-        await b.respond("расскажи", on_s, on_t)
+        await b.respond("tell me", on_s, on_t)
         b.restore(snap)  # speculative turn dropped: never spoken
         out = []
 
         async def on_s2(s):
             out.append(s)
 
-        await b.respond("расскажи", on_s2, on_t)
-        self.assertEqual(out, ["Сейчас всё подробно расскажу тебе."])
+        await b.respond("tell me", on_s2, on_t)
+        self.assertEqual(out, ["Let me tell you everything in detail now."])
 
 
 class BargeLiveFixTest(CallTest):
@@ -403,16 +401,16 @@ class BargeLiveFixTest(CallTest):
         return [x for x in self.be.log if x[0] == "play" and x[1].startswith("say_")]
 
     async def test_say_paragraph_is_chunked(self):
-        await self.svc.say("Слушай, я тут посмотрел логи на сервере, и там короче такая ситуация: билд упал на "
-                           "тестах потому что кто-то поменял конфиг и забыл обновить фикстуры. Ща поправлю.")
+        await self.svc.say("Listen, I looked at the server logs, and here is the situation: the build failed on "
+                           "tests because somebody changed the config and forgot to update the fixtures. Fixing it now.")
         await self.wait_for(lambda: len(self.plays()) >= 4, timeout=6)
 
     async def test_long_chunk_stops_within_soft_max(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ")]
         with mock.patch(f"{__name__}.PLAY_S", 4.0):
             await self.say(quiet=0.7)
             await self.wait_for(lambda: self.svc.call.speaking)
-            self.tr.texts = ["Э-э-э."]
+            self.tr.texts = ["Uh-uh-uh."]
             t0 = time.time()
             await self.feed(0.3, 6000)
             await self.feed(0.3, 100)
@@ -421,11 +419,11 @@ class BargeLiveFixTest(CallTest):
             self.assertLess(time.time() - t0, 1.1)  # ~0.12 s onset + 0.7 s, not the whole 4 s chunk
 
     async def test_short_bursts_with_words_never_resume(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. ", "Третья фраза. "), text_turn("Понял. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ", "Third phrase. "), text_turn("Got it. ")]
         await self.say(quiet=0.7)
         await self.wait_for(lambda: self.svc.call.speaking)
         n0 = len(self.plays())
-        self.tr.texts = ["Нет, не получается."]
+        self.tr.texts = ["No, it does not work."]
         for _ in range(3):  # bursts with short gaps
             await self.feed(0.35, 6000)
             await self.feed(0.3, 100)
@@ -433,22 +431,22 @@ class BargeLiveFixTest(CallTest):
         await asyncio.sleep(1.0)
         self.assertFalse(self.ev("barge_resumed"))
         later = [x for x in self.plays()[n0:]]
-        self.assertTrue(all("Вторая" not in s for s in SPOKEN[1:2]) or len(later) <= 2)
+        self.assertTrue(all("Second" not in s for s in SPOKEN[1:2]) or len(later) <= 2)
         await self.wait_for(lambda: len(self.client.calls) == 2)  # he is answered instead
 
     async def test_net_net_stops_while_he_talks(self):
-        self.client.turns[:] = [text_turn("Первая очень длинная фраза. ", "Вторая. ")]
+        self.client.turns[:] = [text_turn("A very long first phrase. ", "Second. ")]
         with mock.patch(f"{__name__}.PLAY_S", 4.0), mock.patch.object(self.svc.cfg, "barge_soft_max_s", 3.0):
             await self.say(quiet=0.7)
             await self.wait_for(lambda: self.svc.call.speaking)
-            self.tr.texts = ["Нет, нет, нет."]
+            self.tr.texts = ["No, no, no."]
             t0 = time.time()
             await self.feed(0.7, 6000)  # no pause at all
             await self.wait_for(lambda: ("stop", TARGET) in self.be.log, timeout=1)
             self.assertLess(time.time() - t0, 1.0)
 
     async def test_noise_without_words_resumes(self):
-        self.client.turns[:] = [text_turn("Первая фраза. ", "Вторая фраза. ")]
+        self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ")]
         await self.say(quiet=0.7)
         await self.wait_for(lambda: self.svc.call.speaking)
         self.tr.texts = [""]

@@ -72,7 +72,7 @@ class LightModeTest(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.02)
         self.assertTrue(self.tr.loaded and STATE["tts"])
-        self.assertIn(("play", "keep"), self.be.log)  # "щас, секунду" while loading
+        self.assertIn(("play", "keep"), self.be.log)  # "hold on, one sec" while loading
         await self.svc.hangup()
         self.assertTrue(self.tr.loaded)  # not right away
         await asyncio.sleep(0.6)

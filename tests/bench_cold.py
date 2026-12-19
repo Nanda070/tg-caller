@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests.bench_turntaking import UID, Be, feed, quiet, synth16, to_frames  # noqa: E402
 from tests.test_brain import FakeClient, text_turn  # noqa: E402
-from tgcaller import config as tgconfig, service, voices  # noqa: E402
+from tgcaller import config as tgconfig, lang, service, voices  # noqa: E402
 from tgcaller.brain import Brain  # noqa: E402
 from tgcaller.config import load_config  # noqa: E402
 
@@ -29,12 +29,12 @@ async def main(voice):
     cfg.fast_mode, cfg.stt_resident, cfg.voice = True, False, voice or cfg.voice
     speaker = voices.get_engine("silero5:xenia")
     speaker.load()
-    audio = synth16(speaker, "Глянь логи.")  # short: the worst case, models still loading
+    audio = synth16(speaker, lang.t("bench.cold_audio"))  # short: the worst case, models still loading
     tail = len(audio) - int(np.nonzero(np.abs(audio) > 0.02 * np.max(np.abs(audio)))[0][-1])
     tmp = Path(tempfile.mkdtemp())
     with mock.patch.object(service, "STATE_FILE", tmp / "s.json"), mock.patch.object(service, "RUN_DIR", tmp):
         be = Be()
-        svc = service.Service(cfg, be, brain_factory=lambda: Brain(client=FakeClient(text_turn("Здорово, ща гляну. "))))
+        svc = service.Service(cfg, be, brain_factory=lambda: Brain(client=FakeClient(text_turn(lang.t("bench.cold_reply") + " "))))
         await svc.start()
         await asyncio.sleep(1)
         print("loaded at start:", svc.tr.loaded)
@@ -50,7 +50,7 @@ async def main(voice):
         pend.cancel()
         print(f"voice {cfg.voice}: call start -> his last sound {t_end - t_call:.2f}s")
         if filler:
-            print(f"  'щас, секунду' {filler[0] - t_end:.2f}s after his last sound")
+            print(f"  'loading filler' {filler[0] - t_end:.2f}s after his last sound")
         print(f"  first reply audio {first - t_end:.2f}s after his last sound "
               f"({first - t_call:.2f}s after the call started); stub brain, Haiku adds ~0.6 s")
         await svc.hangup()

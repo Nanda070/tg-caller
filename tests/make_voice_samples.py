@@ -19,16 +19,10 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from tests.bench_asr import wer  # noqa: E402
-from tgcaller import stt, voices  # noqa: E402
+from tgcaller import lang, stt, voices  # noqa: E402
 
 OUT = ROOT / "recordings" / "samples"
-PHRASES = [
-    "Слушаю.",
-    "Привет! Да норм всё, чем займёмся?",
-    "Ок, кидаю в сессию, сейчас глянет.",
-    "Слушай, я глянул логи: там упал билд на тестах, сейчас поправлю и закину пулл реквест.",
-    "Хз, по-моему это баг в настройках. Повтори, что сделать?",
-]
+PHRASES = lang.lst("bench.voice_phrases")  # language pack: bench.voice_phrases
 DEFAULT = ["silero:eugene", "silero:aidar", "silero:xenia", "silero:baya", "silero:kseniya",
            "silero4:eugene", "silero4:xenia",
            "piper:dmitri", "piper:denis", "piper:ruslan", "piper:irina",
@@ -91,7 +85,7 @@ def main() -> None:
                   f"round-trip WER {errs/words*100:.0f}%, load {load_s:.1f}s", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"!! {spec}: {type(e).__name__}: {e}", flush=True)
-    print("\n| голос | первый звук (короткая фраза) | средн. на фразу | RTF | WER обратного распознавания | загрузка |")
+    print("\n| voice | first sound (short phrase) | mean per phrase | RTF | round-trip WER | load |")
     print("|:---|---:|---:|---:|---:|---:|")
     for spec, f, m, rtf, w, ld in rows:
         print(f"| {spec} | {f*1000:.0f} ms | {m*1000:.0f} ms | {rtf:.3f} | {w*100:.0f}% | {ld:.1f} s |")
