@@ -1,0 +1,65 @@
+# Copy to ainanda.toml (gitignored) and fill in your own ids and paths.
+# AI Nanda service (ainanda-serve) and the sans CLI. Not secret: tokens/keys stay in the .env files below.
+# After editing, restart: ainanda-serve (or the scheduled task "ainanda-serve").
+
+[ainanda]
+model = "claude-haiku-5-5"
+max_tokens = 300              # cap per reply (Discord replies are short)
+history_messages = 30         # channel context given to the model
+debounce_s = 2.0              # wait this long after a person's last message before answering (bursts are merged)
+daily_call_cap = 600          # model calls per day; past it AI Nanda only relays (owner) or stays silent (others)
+typing = true                 # show "typing..." and a short human delay before posting
+owner_id = "100000000000000001"
+bot_id = "100000000000000002"
+# Who may talk to AI Nanda: everyone who can VIEW this channel (dev server general dev chat).
+gate_channel = "100000000000000003"
+default_project = "phoecord"
+
+# secrets (read, never logged)
+anthropic_env = "C:/path/to/tg-caller/.env"       # ANTHROPIC_API_KEY
+discord_env = "C:/Users/YOU/.claude/channels/discord/.env"            # DISCORD_BOT_TOKEN (C-Nanda)
+access_file = "C:/Users/YOU/.claude/channels/discord/access.json"     # per-channel requireMention, mentionPatterns
+agent_md = "C:/Users/YOU/.claude/discord/AGENT.md"
+
+[ainanda.projects.phoecord]
+path = "C:/path/to/phoecord"
+repo = "your-org/phoecord"
+about = "PhoeCord: client mod for Discord's new native client (Phoenix), Rust; plugins, themes, loader, releases"
+aliases = ["phoecord", "фоекорд", "фикорд", "фрекаут", "плагин", "loader", "лоадер"]
+
+[ainanda.projects.VALORANT]
+path = "C:/path/to/VALORANT"
+repo = "your-org/VALORANT"
+about = "Val Qauym: Valorant community project (bot, site, data)"
+aliases = ["valorant", "валорант", "val qauym", "вал кауым", "qauym"]
+
+[ainanda.projects.tg-caller]
+path = "C:/path/to/tg-caller"
+about = "tg-caller and AI Nanda: Telegram calls, this bot"
+aliases = ["tg-caller", "звонк", "ainanda", "ai nanda", "c-nanda", "сервис звонков"]
+
+# channel id -> project for relays from that channel (the model may still pick another project)
+[ainanda.channel_projects]
+"400000000000000001" = "VALORANT"
+"400000000000000002" = "VALORANT"
+"400000000000000003" = "VALORANT"
+"400000000000000004" = "VALORANT"
+
+[ainanda.discord]
+# PhoeCord public user channels: Sans' area. AI Nanda never reads or posts there.
+public_channels = ["200000000000000001", "200000000000000005", "200000000000000003", "200000000000000004"]
+bot_reply_limit = 4           # max replies to other bots per channel per 10 min (AI Ken loop guard)
+
+[ainanda.coordinators]
+dead_after_s = 45             # no SSE connection this long -> session is gone
+idle_skip_s = 86400           # no activity this long -> skipped when routing
+working_window_s = 120        # activity this recent counts as "working right now"
+# No live session of the project: ask any live coordinator to open a new desktop-app session for it
+# (start_session event). No coordinator live at all: start a CLI session in the project folder (autostart).
+autostart = true
+autostart_cmd = 'claude --permission-mode auto -n {project}-coordinator "{task}"'
+
+[ainanda.telegram]
+enabled = true                # owner's text messages to the second account -> AI Nanda (needs tgcall-serve)
+route_voice_tasks = true      # voice tasks -> coordinator relays (one per call and project, merged); answers go back into the call or as text
+project = "phoecord"

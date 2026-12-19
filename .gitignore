@@ -1,0 +1,18 @@
+.env
+*.session
+*.session-journal
+.venv/
+__pycache__/
+recordings/
+tgcall.log
+run/
+node_modules/
+models/
+ainanda.log
+
+# local config (see *.example.toml)
+config.toml
+ainanda.toml
+sans.toml
+*.log
+.pytest_cache/

@@ -1,0 +1,6 @@
+{
+  "name": "tgcall",
+  "description": "Telegram voice-call channel for Claude Code: the owner's incoming calls arrive as transcripts, Claude answers by voice (speak tool). Needs the local tgcall-serve service.",
+  "version": "0.1.0",
+  "keywords": ["telegram", "voice", "call", "channel", "mcp"]
+}

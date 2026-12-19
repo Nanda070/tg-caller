@@ -1,0 +1,19 @@
+{
+  "name": "tgcall-local",
+  "owner": {
+    "name": "local"
+  },
+  "description": "Local marketplace for the tgcall and ainanda channel plugins",
+  "plugins": [
+    {
+      "name": "tgcall",
+      "description": "Telegram voice-call channel (incoming call transcripts, speak/hangup/call/busy/status tools)",
+      "source": "./channel"
+    },
+    {
+      "name": "ainanda",
+      "description": "AI Nanda coordinator channel: relays from C-Nanda (Discord) and Telegram arrive in this session; reply/post/react/sessions/send_to_session/handover tools. Needs ainanda-serve.",
+      "source": "./ainanda-channel"
+    }
+  ]
+}

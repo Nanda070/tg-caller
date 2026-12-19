@@ -1,0 +1,6 @@
+{
+  "name": "ainanda",
+  "description": "AI Nanda coordinator channel: relays from Discord (C-Nanda) and Telegram arrive in this session, answers go back through the AI Nanda service. Sessions can message each other. Needs ainanda-serve.",
+  "version": "0.1.0",
+  "keywords": ["discord", "telegram", "coordinator", "channel", "mcp"]
+}

@@ -1,0 +1,49 @@
+# Copy to config.toml (gitignored; optional - defaults apply without it).
+﻿# Не секретные настройки tg-caller. Любую можно переопределить переменной окружения / строкой в .env
+# (имя заглавными: TTS_VOICE, STT_DEVICE, ...). Секреты (ключи) сюда не писать, они в .env.
+# После правки перезапусти сервис.
+
+# Голос: "движок:голос", одна строка. Образцы: recordings/samples/v2/ (сравнение в README, «Голос»)
+#   silero:aidar  silero:eugene  silero:kseniya  silero:xenia  silero:baya   (Silero v5_6, локально, ~0.04 с)
+#   silero5:aidar  silero5:eugene                                            (старая Silero v5)
+#   silerocis:dmitriy  silerocis:roman  silerocis:oksana ...                 (Silero CIS, ударения silero-stress)
+#   piper:ruslan  piper:dmitri  piper:denis  piper:irina                     (Piper, локально, ~0.04 с)
+#   edge:ru-RU-DmitryNeural  edge:ru-RU-SvetlanaNeural                       (облако Microsoft, ~1-2 с)
+# Самый живой и чёткий мужской по замерам: silero:aidar. eugene сам по себе быстрый: ему -20% (внизу, [tts_rates]).
+tts_voice = "silero:eugene"
+tts_rate = "+0%"                   # скорость для всех голосов (отдельным голосам: [tts_rates] в конце файла)
+tts_pitch = "+0Hz"                 # высота голоса (только edge)
+persona_gender = "auto"            # в каком роде бот говорит о себе: auto (по голосу) | male | female
+
+# Распознавание: GigaAM v4 (русский, с пунктуацией) на видеокарте через DirectML.
+stt_backend = "onnx"               # onnx | faster-whisper
+stt_model = "gigaam-v4-e2e-rnnt"   # или gigaam-v3-e2e-rnnt, gigaam-v4-e2e-ctc
+stt_device = "dml"                 # dml (GPU, ~1 ГБ VRAM) | cpu
+models_resident = true             # распознавание и голос всё время в памяти (быстрый первый ответ); busy выгружает STT
+                                   # false: лёгкий режим, модели грузятся при звонке (~4-5 с, «щас, секунду»)
+unload_after_s = 90                # лёгкий режим: через столько после звонка модели выгружаются
+early_stt_s = 0.2                  # пауза, на которой распознаём заранее и начинаем думать; 0 = выкл
+whisper_model = "small"            # запасной вариант (faster-whisper на CPU), если GigaAM не загрузится
+whisper_threads = 8
+
+# Разговор (README, «Разговор: перебивания и конец реплики»)
+silence_s = 1.1                    # пауза, после которой законченная фраза = конец реплики
+eot_unfinished_s = 1.9             # пауза, если фраза обрывается на «и», «что», «типа», запятой...
+max_utt_s = 30                     # длинный монолог режется на куски, ответ один в конце
+min_rms = 350
+barge_in = true                    # бот слушает всегда, и когда говорит сам
+barge_min_s = 0.12                 # твой голос поверх бота: он замолкает на ближайшей запятой
+barge_soft_max_s = 0.7             # после твоего начала текущий кусок (фраза до запятой) звучит не дольше этого
+barge_hard_s = 1.0                 # говоришь поверх дольше (или «стоп», «нет, нет», «подожди»): замолкает сразу
+barge_min_rms = 500
+barge_resume_s = 1.0               # это был шум без слов (или одно «угу») и ты молчишь столько: продолжает ответ
+backchannel_after_s = 25           # монолог дольше: тихое «угу» в паузе; 0 = никогда
+hangup_on_goodbye = true           # «пока», «дай отбой»: прощается и кладёт трубку
+
+fast_mode = "auto"                 # auto: вкл, если есть ANTHROPIC_API_KEY; off: выкл
+brain_model = "claude-haiku-5-5"
+brain_max_tokens = 220
+
+# Скорость отдельных голосов (перекрывает tts_rate). Таблица должна быть в конце файла.
+[tts_rates]
+"silero:eugene" = "-20%"           # eugene на +0% говорит ~8 слогов/с (норма 5-6), на -20% ~6.9

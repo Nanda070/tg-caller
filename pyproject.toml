@@ -1,0 +1,58 @@
+[project]
+name = "tg-caller"
+version = "0.1.0"
+description = "Outgoing Telegram voice calls with TTS from a userbot account"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "py-tgcalls[pyrogram]==3.0.1",
+  "ntgcalls==3.0.7",
+  "edge-tts==7.4.2",
+  "python-dotenv>=1.0",
+  "tgcrypto>=1.2.5",
+  "faster-whisper>=1.2.1",
+  "numpy>=2.4.6",
+  "aiohttp>=3.14.5",
+  "anthropic>=0.50",
+  "httpx>=0.29.0",
+  # STT: GigaAM / Whisper ONNX on DirectML (AMD/any DX12 GPU) or CPU
+  "onnx-asr[hub]>=0.13.0",
+  "onnxruntime-directml>=1.24.4; sys_platform == 'win32'",
+  "onnx>=1.17",  # one-time patch of GigaAM exports for DirectML (dml_patch.py)
+  # local TTS: Silero (torch CPU), Piper, Vosk
+  "torch>=2.5",
+  "scipy>=1.13",
+  "piper-tts>=1.9.2",
+  "vosk-tts>=0.3.61",
+  "num2words>=0.5.13",  # numbers -> words for local TTS
+  "silero-stress>=1.5",  # stress marks for silerocis: voices (free, local)
+  "discord-py>=2.4",
+]
+
+[tool.uv]
+# onnxruntime-directml provides the same `onnxruntime` module (with the CPU provider too); the plain CPU
+# wheel that faster-whisper / piper / vosk ask for would overwrite it, so it is never installed on Windows.
+override-dependencies = ["onnxruntime>=1.14; sys_platform != 'win32'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[project.scripts]
+tgcall = "tgcaller.cli:main"
+tgcall-login = "tgcaller.login:main"
+tgcall-serve = "tgcaller.serve:main"
+tgcall-shortcuts = "tgcaller.shortcuts:main"
+ainanda-serve = "ainanda.service:main"
+ainanda = "ainanda.cli:main"
+sans = "sans.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tgcaller", "ainanda", "sans"]
