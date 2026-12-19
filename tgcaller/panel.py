@@ -141,12 +141,13 @@ def _spawn(args, *, flags: int = 0, shell_string: bool = False) -> subprocess.Po
 
 
 def start_calls() -> None:
-    """Like the "Calls - on" shortcut: cmd.exe gives the service real std handles (pythonw breaks call audio)."""
+    """Same launch as the "Calls - on" shortcut: wscript runs launch_hidden.vbs, which starts cmd.exe hidden with the
+    output redirected (real std handles for the call audio, no window)."""
     out = RUN_DIR / "serve.out"
     RUN_DIR.mkdir(exist_ok=True)
-    comspec = os.environ.get("ComSpec") or "cmd.exe"
-    cmdline = f'"{comspec}" /c ""{_python(False)}" -m tgcaller.serve --resident > "{out}" 2>&1"'
-    _spawn(cmdline)
+    wscript = Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "wscript.exe"
+    vbs = ROOT / "tgcaller" / "launch_hidden.vbs"
+    _spawn(f'"{wscript}" "{vbs}" "{_python(False)}" "{out}"')
 
 
 def stop_calls() -> None:
@@ -313,7 +314,7 @@ def _single_instance():
 
 
 class Panel:
-    W, H = 360, 262
+    W, H = 360, 252
     ROW_Y, ROW_H, GAP = 70, 78, 12
 
     def __init__(self) -> None:

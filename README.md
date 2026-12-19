@@ -141,6 +141,21 @@ Authentication: `Authorization: Bearer <token>`; port and token are in `run/serv
 
 **Incoming calls:** only calls from `TG_TARGET` are accepted (everything else is silently declined). After answering, the bot says a short greeting, then loops: record your voice → end of turn → GigaAM transcript → `transcript` event → answer (fast mode or `/say`) spoken with the local voice. If there is no answer for 6 s it says "one second" once.
 
+## Control panel
+
+A small dark window with two switches, **AI Nanda** and **Calls**: `pythonw -m tgcaller.panel` (or `uv run tgcall-panel`).
+`python -m tgcaller.panel --install-shortcut` puts a "PhoeCall Panel" shortcut (with `assets/panel.ico`) on the Desktop and in
+the Start menu; the name comes from the language pack (`panel.shortcut`).
+
+*Screenshot (placeholder): a 360 px wide dark window, title on top, two rounded cards. Each card has the service name, a
+coloured status dot with Off / Starting... / On / Stopping... / Error, a grey detail line (Calls: "ready" or "in a call, 1:15";
+AI Nanda: "Discord connected, coordinators: 2"), a small "log" link and a rounded switch on the right that slides when clicked.*
+
+Status comes from each service's own API (`run/serve.json`, `run/ainanda.json`, a 300 ms `GET /status`, polled every 1.5 s in a
+background thread). Switching on starts the service detached and without a window (Calls through `cmd.exe` so it keeps real
+std handles); switching off asks Calls to shut down cleanly and ends the AI Nanda process. The window position is remembered
+in `run/panel.json`. Texts: `panel.*` keys of the language pack.
+
 ## Claude Code channel plugin
 
 `channel/` is an MCP server (bun) that turns service events into Claude Code channel messages (`<channel source="tgcall" event="transcript" call_id=... seq=...>`). Besides transcripts you get `reply` (what the fast assistant said) and `task` (a spoken task, text starts with `TASK:`). Tools: `speak(text)`, `hangup()`, `call(text, listen?, timeout?)`, `busy(on, notify?)`, `status()`.
