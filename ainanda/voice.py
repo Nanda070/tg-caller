@@ -30,6 +30,8 @@ from .config import CHANNEL_SERVE_FILE, SERVE_FILE
 log = logging.getLogger("tgcall")
 
 STATIC_TTL_S = 600
+STATIC_TIMEOUT_S = 8.0   # first build of the knowledge text after an ainanda restart can take a few seconds
+STATIC_RETRY_S = 20.0    # not reachable: do not hammer it (and do not add seconds to every turn), log once per try
 STATE_TIMEOUT_S = 0.35
 PROJECT_RE = re.compile(r"^\[([\w.-]+)\]\s*")
 
@@ -61,6 +63,7 @@ class AinandaLink:
         self._static: dict | None = None
         self._static_at = 0.0
         self._session: aiohttp.ClientSession | None = None
+        self._static_failed_at = 0.0
 
     async def _get(self, path: str, timeout: float) -> dict | None:
         info = self.serve()
@@ -79,10 +82,16 @@ class AinandaLink:
     async def context(self, gender: str = "male") -> dict | None:
         """{'system': [blocks], 'projects': [...], 'default_project': p, 'where': {...}} or None (not running)."""
         if self._static is None or self._static.get("_gender") != gender or time.time() - self._static_at > STATIC_TTL_S:
-            st = await self._get(f"/voice/static?gender={gender}", 3.0)
-            if st:
-                st["_gender"] = gender
-                self._static, self._static_at = st, time.time()
+            if time.time() - self._static_failed_at >= STATIC_RETRY_S:
+                st = await self._get(f"/voice/static?gender={gender}", STATIC_TIMEOUT_S)  # serve file re-read each time
+                if st:
+                    st["_gender"] = gender
+                    self._static, self._static_at = st, time.time()
+                    self._static_failed_at = 0.0
+                else:
+                    self._static_failed_at = time.time()
+                    log.warning("ainanda-serve /voice/static not reachable: this turn runs without AI Nanda context "
+                                "(%s)", "stale persona kept" if self._static else "plain voice brain")
         if self._static is None:
             return None
         state = await self._get("/voice/state", STATE_TIMEOUT_S) or {}

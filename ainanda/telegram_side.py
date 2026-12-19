@@ -18,12 +18,16 @@ import aiohttp
 
 from tgcaller import lang
 
-from .config import TGCALL_SERVE_FILE, Settings, preview
+from .config import RUN_DIR, TGCALL_SERVE_FILE, Settings, preview
 from .engine import Engine, Msg
 from .voice import split_project
 
 log = logging.getLogger("ainanda")
 OWNER_CHAT = "owner"
+STATE_FILE = RUN_DIR / "ainanda_telegram.json"   # {"last_ts": ts of the last tgcall event handled}
+FRESH_S = 120          # no saved state: only events this young count (the ring is old news)
+TASK_MAX_AGE_S = 3600  # saved state: voice tasks missed while we were down are still relayed
+CALL_EVENTS = ("call_started", "call_ended")
 
 
 def read_serve(path=TGCALL_SERVE_FILE) -> dict | None:
@@ -37,15 +41,53 @@ def read_serve(path=TGCALL_SERVE_FILE) -> dict | None:
 class TelegramSide:
     name = "telegram"
 
-    def __init__(self, s: Settings, serve_file=TGCALL_SERVE_FILE):
+    def __init__(self, s: Settings, serve_file=TGCALL_SERVE_FILE, state_file=None):
         self.s = s
         self.serve_file = serve_file
+        self.state_file = state_file      # None: no persistence (tests)
+        self._last_ts: float | None = self._load_ts()
+        self._had_state = self._last_ts is not None
         self.engine: Engine | None = None
         self._hist: deque = deque(maxlen=60)
-        self._last_id: int | None = None
+        self._last_id: int | None = None   # last event id seen (log only: ids restart at 1 with tgcall)
         self._n = 0
         self.connected = False
+        self._seen_stream = False
         self.call_id = ""          # the live call (from tgcall's call_started / call_ended events)
+
+    def _load_ts(self) -> float | None:
+        if not self.state_file:
+            return None
+        try:
+            return float(json.loads(self.state_file.read_text(encoding="utf-8"))["last_ts"])
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _save_ts(self) -> None:
+        if not self.state_file or self._last_ts is None:
+            return
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            self.state_file.write_text(json.dumps({"last_ts": self._last_ts}), encoding="utf-8")
+        except OSError as e:
+            log.warning("telegram: cannot save %s: %s", self.state_file, e)
+
+    def _skip(self, ev: dict, first_connect: bool) -> bool:
+        """Replay filter. Events are identified by their timestamp (monotonic across a tgcall restart; the ids
+        restart at 1 and cannot be compared). Seen ones are skipped; on the first connect after our start only
+        young events count, unless we have a saved position: then missed voice tasks are still relayed."""
+        try:
+            ts = float(ev.get("ts", 0))
+        except (TypeError, ValueError):
+            ts = 0.0
+        if self._last_ts is not None and ts <= self._last_ts:
+            return True
+        if ev.get("type") in CALL_EVENTS:
+            return False   # cheap state, replayed in order it ends up right
+        age = time.time() - ts
+        if ev.get("type") == "task" and self._had_state:
+            return age > TASK_MAX_AGE_S
+        return first_connect and age > FRESH_S
 
     async def _api(self, method: str, path: str, body: dict | None = None) -> dict:
         info = read_serve(self.serve_file)
@@ -79,14 +121,16 @@ class TelegramSide:
         info = read_serve(self.serve_file)
         if not info:
             raise RuntimeError("no serve.json")
-        q = f"?since={self._last_id}" if self._last_id is not None else ""
+        q = "?since=0"   # always the whole ring: tgcall may have restarted (ids from 1); we dedupe by timestamp
+        log.info("telegram: following tgcall events (last handled ts %s)", self._last_ts)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_read=60)) as sess:
             async with sess.get(f"http://127.0.0.1:{info['port']}/events{q}",
                                 headers={"Authorization": f"Bearer {info['token']}"}) as r:
                 if r.status != 200:
                     raise RuntimeError(f"events HTTP {r.status}")
                 self.connected = True
-                first = self._last_id is None
+                first = not self._seen_stream
+                self._seen_stream = True
                 buf = ""
                 async for raw in r.content:
                     buf += raw.decode("utf-8", "replace")
@@ -99,11 +143,25 @@ class TelegramSide:
                             ev = json.loads(data)
                         except ValueError:
                             continue
+                        if not isinstance(ev, dict):
+                            continue
                         if isinstance(ev.get("id"), int):
                             self._last_id = ev["id"]
-                        if first and time.time() - float(ev.get("ts", 0)) > 120:
-                            continue  # ring replay from before we started: old news
-                        await self.on_event(ev)
+                        if self._skip(ev, first):
+                            log.debug("telegram: skip %s id=%s (seen or old)", ev.get("type"), ev.get("id"))
+                            continue
+                        log.info("telegram: event %s id=%s", ev.get("type"), ev.get("id"))
+                        try:
+                            await self.on_event(ev)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as e:  # noqa: BLE001
+                            log.warning("telegram: event %s failed: %s: %s", ev.get("type"), type(e).__name__, e)
+                        try:
+                            self._last_ts = max(self._last_ts or 0.0, float(ev.get("ts", 0)))
+                        except (TypeError, ValueError):
+                            pass
+                        self._save_ts()
 
     async def on_event(self, ev: dict) -> None:
         t = ev.get("type")

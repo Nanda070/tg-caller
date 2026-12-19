@@ -293,6 +293,118 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
             await runner.cleanup()
 
 
+class TelegramStream(unittest.IsolatedAsyncioTestCase):
+    """The event stream from a (fake) tgcall-serve: restarts on either side must not lose a voice task."""
+
+    async def asyncSetUp(self):
+        import time as _t
+        from aiohttp import web
+        self.now = _t.time()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.events: list[dict] = []
+        self.requests: list[str] = []
+
+        async def events(request):
+            self.requests.append(request.query_string)
+            resp = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+            await resp.prepare(request)
+            for ev in self.events:
+                await resp.write(f"id: {ev['id']}\ndata: {json.dumps(ev)}\n\n".encode())
+            await resp.write_eof()
+            return resp
+
+        app = web.Application()
+        app.add_routes([web.get("/events", events)])
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        self.serve_file = Path(self.tmp.name) / "serve.json"
+        self.serve_file.write_text(json.dumps({"port": port, "token": "t"}))
+        self.state = Path(self.tmp.name) / "state.json"
+        self.s = settings(tg_route_voice_tasks=True, tg_project="my-app")
+        self.seen: list[dict] = []
+
+    async def asyncTearDown(self):
+        await self.runner.cleanup()
+        self.tmp.cleanup()
+
+    def tg(self):
+        t = TelegramSide(self.s, serve_file=self.serve_file, state_file=self.state)
+
+        async def on_event(ev):
+            self.seen.append(ev)
+        t.on_event = on_event
+        return t
+
+    def ev(self, id_, type_, age=1.0, **kw):
+        return {"id": id_, "type": type_, "ts": self.now - age, **kw}
+
+    async def test_tgcall_restart_with_ids_from_1(self):
+        t = self.tg()
+        self.events = [self.ev(i, "tg_text", age=500 - i, text="x") for i in range(1, 51)]
+        t._last_ts = self.now - 400
+        t._had_state = True
+        await t._stream_once()
+        n = len(self.seen)
+        self.assertEqual(t._last_id, 50)
+        # tgcall restarted: ids start at 1 again, new events are newer
+        self.events = [self.ev(1, "call_started", age=3, call_id="c"), self.ev(2, "task", age=2, call_id="c", summary="do x")]
+        await t._stream_once()
+        self.assertEqual([e["type"] for e in self.seen[n:]], ["call_started", "task"])
+        self.assertTrue(all(q == "since=0" for q in self.requests))
+
+    async def test_task_before_ainanda_restart_is_relayed_once(self):
+        # a task happened while ainanda was down (older than 120 s); a saved position says we handled earlier ones
+        self.state.write_text(json.dumps({"last_ts": self.now - 400}))
+        self.events = [self.ev(1, "tg_text", age=500, text="old"), self.ev(2, "task", age=200, call_id="c", summary="check issues")]
+        t = self.tg()
+        await t._stream_once()
+        self.assertEqual([e["type"] for e in self.seen], ["task"])
+        t2 = self.tg()   # another restart: nothing is handled twice
+        self.seen.clear()
+        await t2._stream_once()
+        self.assertEqual(self.seen, [])
+
+    async def test_no_saved_state_ignores_old_ring(self):
+        self.events = [self.ev(1, "task", age=500, call_id="c", summary="old"), self.ev(2, "tg_text", age=5, text="new")]
+        t = self.tg()
+        await t._stream_once()
+        self.assertEqual([e["type"] for e in self.seen], ["tg_text"])
+
+    async def test_handler_error_does_not_break_stream(self):
+        self.events = [self.ev(1, "task", age=3, summary="a", call_id="c"), self.ev(2, "task", age=2, summary="b", call_id="c")]
+        t = self.tg()
+        calls = []
+
+        async def boom(ev):
+            calls.append(ev["id"])
+            raise RuntimeError("route failed")
+        t.on_event = boom
+        await t._stream_once()
+        self.assertEqual(calls, [1, 2])
+
+
+class LinkRetry(unittest.IsolatedAsyncioTestCase):
+    async def test_serve_file_reread_and_failure_backoff(self):
+        info = {"port": 1, "token": "t"}
+        link = AinandaLink(serve=lambda: info)
+        calls = []
+
+        async def get(path, timeout):
+            calls.append((path, info["port"]))
+            return None if info["port"] == 1 else {"system": "S", "projects": ["p"], "default_project": "p"}
+        link._get = get
+        self.assertIsNone(await link.context())
+        self.assertIsNone(await link.context())   # backoff: no second request to /voice/static
+        self.assertEqual(len([c for c in calls if c[0].startswith("/voice/static")]), 1)
+        info["port"] = 2                           # ainanda restarted on another port
+        link._static_failed_at = 0.0
+        ctx = await link.context()
+        self.assertEqual(ctx["default_project"], "p")
+
+
 class StartSession(unittest.IsolatedAsyncioTestCase):
     """No session of the project: a live coordinator is asked to open one; nobody live: CLI autostart."""
 

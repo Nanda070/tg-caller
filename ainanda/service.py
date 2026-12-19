@@ -110,7 +110,7 @@ def launch_coordinator(s: Settings, project: str, task: str) -> bool:
 async def run(verbose: bool = False, no_discord: bool = False, no_telegram: bool = False) -> int:
     from .api import remove_serve_file, start_api
     from .discord_side import DiscordSide
-    from .telegram_side import TelegramSide
+    from .telegram_side import STATE_FILE as TELEGRAM_STATE_FILE, TelegramSide
 
     setup_logging(verbose)
     s = load_settings()
@@ -120,7 +120,7 @@ async def run(verbose: bool = False, no_discord: bool = False, no_telegram: bool
     platforms: dict = {}
     tasks: list[asyncio.Task] = []
     disc = None if no_discord else DiscordSide(s)
-    tg = None if no_telegram else TelegramSide(s)
+    tg = None if no_telegram else TelegramSide(s, state_file=TELEGRAM_STATE_FILE)
     if disc:
         platforms["discord"] = disc
     if tg:
