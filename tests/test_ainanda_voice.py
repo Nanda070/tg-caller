@@ -11,6 +11,7 @@ from unittest import mock
 import aiohttp
 
 from ainanda import api as aapi
+from tgcaller import lang
 from ainanda import persona, session_info
 from ainanda.hub import Hub
 from ainanda.knowledge import Knowledge
@@ -39,92 +40,92 @@ class SessionNames(unittest.IsolatedAsyncioTestCase):
     def test_transcript_info(self):
         f = transcript(self.tmp.name, [
             {"type": "user", "message": "x"},
-            {"type": "ai-title", "aiTitle": "Генерал чат"},
-            {"type": "last-prompt", "lastPrompt": "давай доведём до идеала"},
+            {"type": "ai-title", "aiTitle": "General chat"},
+            {"type": "last-prompt", "lastPrompt": "make it perfect"},
             {"type": "pr-link", "prNumber": "1128"},
         ])
         i = session_info.read_info(f)
-        self.assertEqual((i.title, i.last_prompt, i.pr), ("Генерал чат", "давай доведём до идеала", "#1128"))
-        f2 = transcript(self.tmp.name, [{"type": "ai-title", "aiTitle": "auto"}, {"type": "custom-title", "customTitle": "PR сливаем"}])
-        self.assertEqual(session_info.read_info(f2).title, "PR сливаем")
+        self.assertEqual((i.title, i.last_prompt, i.pr), ("General chat", "make it perfect", "#1128"))
+        f2 = transcript(self.tmp.name, [{"type": "ai-title", "aiTitle": "auto"}, {"type": "custom-title", "customTitle": "Merging PRs"}])
+        self.assertEqual(session_info.read_info(f2).title, "Merging PRs")
 
     def test_transcript_path_guess(self):
         with mock.patch.object(session_info, "PROJECTS_DIR", Path(self.tmp.name)):
-            d = Path(self.tmp.name) / "C--code-phoecord"
+            d = Path(self.tmp.name) / "C--code-my-app"
             d.mkdir()
             (d / "abc.jsonl").write_text("{}")
-            self.assertEqual(session_info.transcript_path("C:\\code\\phoecord", "abc"), str(d / "abc.jsonl"))
-            self.assertEqual(session_info.transcript_path("C:\\code\\phoecord", "nope"), "")
+            self.assertEqual(session_info.transcript_path("C:\\code\\my-app", "abc"), str(d / "abc.jsonl"))
+            self.assertEqual(session_info.transcript_path("C:\\code\\my-app", "nope"), "")
 
     async def test_where_and_status_in_words(self):
-        f = transcript(self.tmp.name, [{"type": "ai-title", "aiTitle": "PR сливаем"},
-                                       {"type": "last-prompt", "lastPrompt": "смержи всё и подожди CI"}])
-        self.assertIn("нет открытой сессии", self.hub.where("phoecord")["text"])
-        c = self.hub.register("phoecord", "C:/code/phoecord", 100, 1)
+        f = transcript(self.tmp.name, [{"type": "ai-title", "aiTitle": "Merging PRs"},
+                                       {"type": "last-prompt", "lastPrompt": "merge everything and wait for CI"}])
+        self.assertIn("no open session", self.hub.where("my-app")["text"])
+        c = self.hub.register("my-app", "C:/code/my-app", 100, 1)
         c.transcript = f
         q = self.hub.connect(c)
         self.hub.refresh_transcripts()
         self.hub.activity(c.id, "prompt")
-        w = self.hub.where("phoecord")["text"]
-        self.assertIn("сессия phoecord «PR сливаем»", w)
-        self.assertIn("сейчас занята: «смержи всё и подожди CI»", w)
-        r, merged = await self.hub.voice_relay("call1", "phoecord", "проверь CI", OWNER)
+        w = self.hub.where("my-app")["text"]
+        self.assertIn("session my-app \"Merging PRs\"", w)
+        self.assertIn("busy now: \"merge everything and wait for CI\"", w)
+        r, merged = await self.hub.voice_relay("call1", "my-app", "check CI", OWNER)
         self.assertFalse(merged)
-        self.assertTrue(self.hub.relay_state(r).startswith("отправлено: сессия phoecord «PR сливаем»"))
+        self.assertTrue(self.hub.relay_state(r).startswith("sent: session my-app \"Merging PRs\""))
         self.hub.ack([r.id], c.id)
-        self.assertTrue(self.hub.relay_state(r).startswith("взяла:"))
-        self.hub.answered(r.id, c.id, text="CI зелёный")
-        self.assertEqual(self.hub.relay_state(r), "ответила: «CI зелёный»")
-        block = persona.state_block(self.hub, ["VALORANT", "phoecord"], call_key="call1")
-        self.assertIn("- VALORANT: по VALORANT сейчас нет открытой сессии", block)
-        self.assertIn("ответила: «CI зелёный»", block)
+        self.assertTrue(self.hub.relay_state(r).startswith("picked up:"))
+        self.hub.answered(r.id, c.id, text="CI is green")
+        self.assertEqual(self.hub.relay_state(r), "answered: \"CI is green\"")
+        block = persona.state_block(self.hub, ["my-site", "my-app"], call_key="call1")
+        self.assertIn("- my-site: no open session for my-site right now", block)
+        self.assertIn("answered: \"CI is green\"", block)
         self.assertIn(r.id, block)
-        self.assertNotIn(r.id, persona.state_block(self.hub, ["phoecord"], call_key="other-call"))
+        self.assertNotIn(r.id, persona.state_block(self.hub, ["my-app"], call_key="other-call"))
 
     async def test_voice_requests_of_one_call_merge_into_one_relay(self):
-        c = self.hub.register("phoecord", "C:/code/phoecord", 100, 1)
+        c = self.hub.register("my-app", "C:/code/my-app", 100, 1)
         q = self.hub.connect(c)
         q.get_nowait()
-        r1, m1 = await self.hub.voice_relay("call1", "phoecord", "смержи 1128", OWNER)
-        r2, m2 = await self.hub.voice_relay("call1", "phoecord", "и changelog", OWNER)
-        r3, m3 = await self.hub.voice_relay("call1", "VALORANT", "задеплой сайт", OWNER)
-        r4, m4 = await self.hub.voice_relay("call2", "phoecord", "другой звонок", OWNER)
+        r1, m1 = await self.hub.voice_relay("call1", "my-app", "merge 1128", OWNER)
+        r2, m2 = await self.hub.voice_relay("call1", "my-app", "and the changelog", OWNER)
+        r3, m3 = await self.hub.voice_relay("call1", "my-site", "deploy the site", OWNER)
+        r4, m4 = await self.hub.voice_relay("call2", "my-app", "another call", OWNER)
         self.assertEqual((r1.id, m1, m2, m3, m4), (r2.id, False, True, False, False))
-        self.assertEqual(r1.summary, "- смержи 1128\n- и changelog")
+        self.assertEqual(r1.summary, "- merge 1128\n- and the changelog")
         self.assertEqual(q.get_nowait()["type"], "relay")
         fu = q.get_nowait()
-        self.assertEqual((fu["type"], fu["text"]), ("followup", "и changelog"))
+        self.assertEqual((fu["type"], fu["text"]), ("followup", "and the changelog"))
         self.assertNotEqual(r3.id, r1.id)
         self.assertNotEqual(r4.id, r1.id)
-        self.hub.answered(r1.id, c.id, text="готово")
-        r5, m5 = await self.hub.voice_relay("call1", "phoecord", "ещё одно", OWNER)
+        self.hub.answered(r1.id, c.id, text="done")
+        r5, m5 = await self.hub.voice_relay("call1", "my-app", "one more", OWNER)
         self.assertFalse(m5)  # answered relays are not reopened
 
 
 class SharedPersona(unittest.TestCase):
     def test_owner_rulings(self):
         v = persona.system_text("voice", "K", "female")
-        self.assertIn("в женском роде", v)
-        self.assertIn("в мужском роде", persona.system_text("chat", "K"))
-        for must in ("Никогда не придумывай статус", "Не повторяйся", "Мат можно свободно", "каждый раз по-разному",
-                     "hang_up", "перебил тебя"):
+        self.assertIn("in the feminine", v)
+        self.assertIn("in the masculine", persona.system_text("chat", "K"))
+        for must in ("Never invent the status", "Do not repeat yourself", "Swearing is fine", "differently each time",
+                     "hang_up", "interrupted you at"):
             self.assertIn(must, v, must)
         self.assertNotIn("{gender}", v)
 
     def test_same_core_for_chat_and_voice(self):
         chat, voice = persona.system_text("chat", "K"), persona.system_text("voice", "K")
         for t in (chat, voice):
-            self.assertIn(persona.CORE.split("{gender}")[1][:200], t)
-            self.assertIn(persona.RELAY, t)
-            self.assertTrue(t.endswith("# Знания\nK"))
-        self.assertIn("синтезатор речи", voice)
-        self.assertNotIn("синтезатор речи", chat)
-        self.assertIn("Куда уйдёт сейчас", persona.RELAY)
-        self.assertIn("по-разному", persona.RELAY)
+            self.assertIn(lang.t("persona.core").split("{gender}")[1][:200], t)
+            self.assertIn(lang.t("persona.relay"), t)
+            self.assertTrue(t.endswith("# Knowledge\nK"))
+        self.assertIn("speech synthesizer", voice)
+        self.assertNotIn("speech synthesizer", chat)
+        self.assertIn("Where it would go now", lang.t("persona.relay"))
+        self.assertIn("differently each time", lang.t("persona.relay"))
 
     def test_split_project(self):
-        self.assertEqual(split_project("[VALORANT] задеплой", "phoecord"), ("VALORANT", "задеплой"))
-        self.assertEqual(split_project("без проекта", "phoecord"), ("phoecord", "без проекта"))
+        self.assertEqual(split_project("[my-site] deploy", "my-app"), ("my-site", "deploy"))
+        self.assertEqual(split_project("no project", "my-app"), ("my-app", "no project"))
 
 
 class FakeStream:
@@ -182,11 +183,11 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
 
     async def test_uses_shared_persona_state_and_project(self):
         ctx = {"system": [{"type": "text", "text": persona.system_text("voice", "K"), "cache_control": {"type": "ephemeral"}},
-                          {"type": "text", "text": "Куда уйдёт сейчас:\n- VALORANT: сессия VALORANT «сайт»"}],
-               "projects": ["VALORANT", "phoecord"], "default_project": "phoecord",
-               "where": {"VALORANT": "сессия VALORANT «сайт»"}}
-        client = FakeStreamingClient(("Кидаю в VALORANT, в сессию про сайт.", [{"summary": "задеплой сайт", "project": "VALORANT"}]),
-                                     ("Ага.", []))
+                          {"type": "text", "text": "Where it would go now:\n- my-site: session my-site \"site\""}],
+               "projects": ["my-site", "my-app"], "default_project": "my-app",
+               "where": {"my-site": "session my-site \"site\""}}
+        client = FakeStreamingClient(("Sending it to my-site, the site session.", [{"summary": "deploy the site", "project": "my-site"}]),
+                                     ("Yep.", []))
         Brain = voice_brain_factory(self.cfg(), link=FakeLink(ctx), client=client)
         b = Brain()
         said, tasks = [], []
@@ -197,23 +198,23 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
         async def on_task(s):
             tasks.append(s)
 
-        await b.respond("задеплой сайт вал", on_sentence, on_task)
+        await b.respond("deploy the site", on_sentence, on_task)
         kw = client.calls[0]
         self.assertEqual(kw["system"], ctx["system"])
-        self.assertEqual(kw["tools"][0]["input_schema"]["properties"]["project"]["enum"], ["VALORANT", "phoecord"])
+        self.assertEqual(kw["tools"][0]["input_schema"]["properties"]["project"]["enum"], ["my-site", "my-app"])
         self.assertEqual([x["name"] for x in kw["tools"]], ["dispatch_task", "hang_up"])  # hang_up kept
         self.assertEqual(b.link_gender if hasattr(b, "link_gender") else "female", "female")
-        self.assertEqual(tasks, ["[VALORANT] задеплой сайт"])
+        self.assertEqual(tasks, ["[my-site] deploy the site"])
         self.assertTrue(said)
-        await b.respond("ок", on_sentence, on_task)
+        await b.respond("ok", on_sentence, on_task)
         tr = b.messages[-2]["content"][0]  # second user turn starts with the tool result
         self.assertEqual(tr["type"], "tool_result")
-        self.assertEqual(tr["content"], "передано (VALORANT): сессия VALORANT «сайт»")
+        self.assertEqual(tr["content"], "passed on (my-site): session my-site \"site\"")
 
     async def test_falls_back_without_ainanda(self):
         import tgcaller.brain as tb
 
-        client = FakeStreamingClient(("Ок, кидаю.", [{"summary": "x"}]))
+        client = FakeStreamingClient(("Ok, passing it on.", [{"summary": "x"}]))
         Brain = voice_brain_factory(self.cfg(), link=FakeLink(None), client=client)
         tasks = []
 
@@ -223,7 +224,7 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
         async def on_task(s):
             tasks.append(s)
 
-        await Brain().respond("сделай x", noop, on_task)
+        await Brain().respond("do x", noop, on_task)
         self.assertEqual(client.calls[0]["system"], tb.system_prompt("female"))
         self.assertEqual([x["name"] for x in client.calls[0]["tools"]], ["dispatch_task", "hang_up"])
         self.assertEqual(tasks, ["x"])
@@ -234,7 +235,7 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.s = settings(tg_route_voice_tasks=True, tg_project="phoecord")
+        self.s = settings(tg_route_voice_tasks=True, tg_project="my-app")
         self.tg = TelegramSide(self.s)
         self.api_calls = []
         self.call_live = True
@@ -255,24 +256,24 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
 
     async def test_call_flow(self):
         hub = self.svc.hub
-        c = hub.register("VALORANT", "C:/code/VALORANT", 1, 1)
+        c = hub.register("my-site", "C:/code/my-site", 1, 1)
         q = hub.connect(c)
         await self.tg.on_event({"type": "call_started", "call_id": "c1", "ts": 0})
         self.assertEqual(self.tg.call_id, "c1")
-        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[VALORANT] задеплой сайт"})
-        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[VALORANT] и почисти кэш"})
+        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[my-site] deploy the site"})
+        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[my-site] and clear the cache"})
         (r,) = [x for x in hub.relays.values()]
-        self.assertEqual((r.project, r.summary), ("VALORANT", "- задеплой сайт\n- и почисти кэш"))
+        self.assertEqual((r.project, r.summary), ("my-site", "- deploy the site\n- and clear the cache"))
         # answer while the call is live: spoken
-        await self.svc.engine.deliver(r, "задеплоил, кэш чистый")
-        self.assertIn(("POST", "/say", {"text": "задеплоил, кэш чистый"}), self.api_calls)
+        await self.svc.engine.deliver(r, "deployed, cache is clean")
+        self.assertIn(("POST", "/say", {"text": "deployed, cache is clean"}), self.api_calls)
         # call over: text; urgent: text + call back
         await self.tg.on_event({"type": "call_ended", "call_id": "c1"})
         self.assertEqual(self.tg.call_id, "")
         self.call_live = False
         self.api_calls.clear()
         r.urgent = True
-        await self.svc.engine.deliver(r, "упал деплой")
+        await self.svc.engine.deliver(r, "deploy failed")
         paths = [p for _, p, _ in self.api_calls]
         self.assertEqual(paths, ["/status", "/message", "/call"])
 
@@ -282,11 +283,11 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
             await self.tg.on_event({"type": "call_started", "call_id": "c9", "ts": 0})
             link = AinandaLink(serve=lambda: {"port": port, "token": "tok"})
             ctx = await link.context()
-            self.assertIn("синтезатор речи", ctx["system"][0]["text"])
+            self.assertIn("speech synthesizer", ctx["system"][0]["text"])
             self.assertEqual(ctx["system"][0]["cache_control"], {"type": "ephemeral"})
-            self.assertIn("Куда уйдёт сейчас", ctx["system"][1]["text"])
-            self.assertEqual(ctx["default_project"], "phoecord")
-            self.assertIn("нет открытой сессии", ctx["where"]["phoecord"])
+            self.assertIn("Where it would go now", ctx["system"][1]["text"])
+            self.assertEqual(ctx["default_project"], "my-app")
+            self.assertIn("no open session", ctx["where"]["my-app"])
             await link._session.close()
         finally:
             await runner.cleanup()
@@ -298,7 +299,7 @@ class StartSession(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.s = settings(autostart=True)
-        self.s.projects["VALORANT"].aliases = ["валорант", "val qauym"]
+        self.s.projects["my-site"].aliases = ["my-site", "the site"]
         self.svc = Service(self.s, {"discord": FakePlatform()}, brain=brain(self.s, FakeAnthropic(), self.tmp.name),
                            hub=Hub(self.s), knowledge=Knowledge(self.s, run_gh=False))
         self.hub = self.svc.hub
@@ -306,18 +307,18 @@ class StartSession(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.tmp.cleanup()
 
-    def relay(self, project="VALORANT", kind="task"):
+    def relay(self, project="my-site", kind="task"):
         return self.hub.new_relay(project=project, source="discord", chat_id="c", message_id="m", author_id=OWNER,
-                                  author_name="Nanda", is_owner=True, kind=kind, text="x", summary="задеплой сайт")
+                                  author_name="Nanda", is_owner=True, kind=kind, text="x", summary="deploy the site")
 
     def test_guess_project(self):
-        self.assertEqual(self.s.guess_project("задеплой сайт валорант"), "VALORANT")
-        self.assertEqual(self.s.guess_project("почини phoecord loader"), "phoecord")
-        self.assertEqual(self.s.guess_project("что-то непонятное", "phoecord"), "phoecord")
-        self.assertEqual(self.s.guess_project("phoecord и валорант"), self.s.default_project)  # ambiguous
+        self.assertEqual(self.s.guess_project("deploy the site my-site"), "my-site")
+        self.assertEqual(self.s.guess_project("fix my-app loader"), "my-app")
+        self.assertEqual(self.s.guess_project("something unclear", "my-app"), "my-app")
+        self.assertEqual(self.s.guess_project("my-app and my-site"), self.s.default_project)  # ambiguous
 
     async def test_live_coordinator_is_asked_to_open_a_session(self):
-        other = self.hub.register("phoecord", "C:/code/phoecord", 1, 1)
+        other = self.hub.register("my-app", "C:/code/my-app", 1, 1)
         q = self.hub.connect(other)
         q.get_nowait()
         with mock.patch("ainanda.service.launch_coordinator") as launch:
@@ -326,14 +327,14 @@ class StartSession(unittest.IsolatedAsyncioTestCase):
             launch.assert_not_called()
         self.assertEqual(r.status, "queued")
         ev = q.get_nowait()
-        self.assertEqual((ev["type"], ev["project"], ev["path"], ev["relay_id"]), ("start_session", "VALORANT", "C:/code/VALORANT", r.id))
-        self.assertIn("ainanda listen --project VALORANT", ev["prompt"])
+        self.assertEqual((ev["type"], ev["project"], ev["path"], ev["relay_id"]), ("start_session", "my-site", "C:/code/my-site", r.id))
+        self.assertIn("ainanda listen --project my-site", ev["prompt"])
         self.assertIn(r.id, ev["prompt"])
         # a second relay for the same project within the cooldown does not ask again
         await self.hub.route(self.relay())
         self.assertTrue(q.empty())
         # the new session registers: it gets the queued relays
-        v = self.hub.register("VALORANT", "C:/code/VALORANT", 5, 5)
+        v = self.hub.register("my-site", "C:/code/my-site", 5, 5)
         qv = self.hub.connect(v)
         types = [qv.get_nowait()["type"] for _ in range(qv.qsize())]
         self.assertEqual(types, ["hello", "relay", "relay"])
@@ -345,16 +346,16 @@ class StartSession(unittest.IsolatedAsyncioTestCase):
             await self.hub.route(self.relay(kind="info"))
         launch.assert_called_once()
         s, project, prompt = launch.call_args.args
-        self.assertEqual(project, "VALORANT")
-        self.assertIn("ainanda listen --project VALORANT", prompt)
+        self.assertEqual(project, "my-site")
+        self.assertIn("ainanda listen --project my-site", prompt)
 
     def test_autostart_command(self):
         from ainanda.service import launch_coordinator
         with mock.patch("subprocess.Popen") as popen:
-            self.assertTrue(launch_coordinator(self.s, "VALORANT", 'сделай "x"'))
+            self.assertTrue(launch_coordinator(self.s, "my-site", 'do "x"'))
         cmd = popen.call_args.args[0]
-        self.assertIn('claude --permission-mode auto -n VALORANT-coordinator "сделай \'x\'"', cmd)
-        self.assertEqual(popen.call_args.kwargs["cwd"], "C:/code/VALORANT")
+        self.assertIn('claude --permission-mode auto -n my-site-coordinator "do \'x\'"', cmd)
+        self.assertEqual(popen.call_args.kwargs["cwd"], "C:/code/my-site")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """AI Nanda's own text replies (Discord, Telegram text): one Haiku call per addressed message burst.
 
 Stateless per call: the channel's recent history is the memory. The model answers small talk and what it
-knows by itself, reacts instead of "принял", and calls `relay_to_session` for anything that needs real work
+knows by itself, reacts instead of "ok", and calls `relay_to_session` for anything that needs real work
 or information it does not have. Code-level guards run before and after the model:
 - ban / ToS / "how risky" questions never reach the model and get no answer (owner's rule 2026-12-18);
 - only the owner can create a task; anyone else's request is relayed as a question/info;
@@ -21,28 +21,24 @@ from .knowledge import Knowledge
 
 log = logging.getLogger("ainanda")
 
+from tgcaller import lang
+
 from . import persona
 
-RULES = persona.CORE.replace("{gender}", persona.GENDER["male"]) + "\n\n" + persona.CHAT_STYLE  # for rewrite()
 
-BAN_RE = re.compile(
-    r"(\b(за|раз)?бан(ят|ит|ишь|ил[аи]?|ы|а|у|ом|ов|е|ен[ыа]?|нут|нет|ить|ют)?\b|\bban(s|ned|ning|nable)?\b|"
-    r"\btos\b|terms of service|правил[аи] (discord|дискорд)|\bдетект|\bdetect(ed|ion|able)?\b|"
-    r"(риск|risk|safe|безопасн|опасн).{0,40}(\bакк|account)|safe to use|насколько (рискованно|опасно)|"
-    r"(рискованн|risky).{0,40}(vencord|венкорд|phoecord|фоекорд))",
-    re.I)
+def rules() -> str:  # for rewrite()
+    return (lang.t("persona.core", gender=lang.t("persona.gender.male")) + "\n\n" + lang.t("persona.chat_style"))
 
 DASH_RE = re.compile(r"\s*[—–]\s*")
-SIGN_RE = re.compile(r"\n?\s*[-—–]\s*(ии|ai)\s*nanda\s*$", re.I)
 
 
 def is_ban_question(text: str) -> bool:
-    return bool(BAN_RE.search(text or ""))
+    return bool(lang.rx("chat.ban_re").search(text or ""))
 
 
 def humanize(text: str) -> str:
     """Voice rules in code: no long dashes (outside code blocks / inline code), no signature."""
-    t = SIGN_RE.sub("", (text or "").strip())
+    t = lang.rx("chat.sign_re").sub("", (text or "").strip())
     parts = re.split(r"(```.*?```|`[^`\n]*`)", t, flags=re.S)
     t = "".join(x if i % 2 else DASH_RE.sub(" - ", x) for i, x in enumerate(parts))
     return t.strip()
@@ -51,9 +47,9 @@ def humanize(text: str) -> str:
 @dataclass
 class Turn:
     source: str                    # discord | telegram
-    chat_label: str                # "#general-dev-chat (dev server)" / "Telegram, личка с Nanda"
+    chat_label: str                # "#general-dev-chat (dev server)" / "Telegram, DM with Nanda"
     default_project: str
-    history: list[str]             # older lines, oldest first: "[12:03] ken: text"
+    history: list[str]             # older lines, oldest first: "[12:03] alex: text"
     new: list[tuple[str, str, str]]  # (author_name, author_id, text) addressed to the bot
     author_is_owner: bool
     author_is_bot: bool = False
@@ -139,15 +135,14 @@ class ChatBrain:
         return [
             {
                 "name": "relay_to_session",
-                "description": "Передать сессии-координатору проекта задачу (только от Nanda), вопрос или инфу. "
-                               "Сессия ответит, и её ответ будет опубликован в этом же чате.",
+                "description": lang.t("chat.tool_relay"),
                 "input_schema": {
                     "type": "object",
                     "properties": {
                         "project": {"type": "string", "enum": projects},
                         "kind": {"type": "string", "enum": ["task", "question", "info"]},
                         "summary": {"type": "string",
-                                    "description": "Что нужно от сессии, по-русски, со всеми деталями из сообщений (кто просит, что именно, ссылки/номера)."},
+                                    "description": lang.t("chat.tool_relay_summary")},
                     },
                     "required": ["project", "kind", "summary"],
                     "additionalProperties": False,
@@ -155,7 +150,7 @@ class ChatBrain:
             },
             {
                 "name": "react",
-                "description": "Поставить реакцию-эмодзи на последнее сообщение человека (вместо ответа «принял» или вместе с ответом).",
+                "description": lang.t("chat.tool_react"),
                 "input_schema": {"type": "object", "properties": {"emoji": {"type": "string"}},
                                  "required": ["emoji"], "additionalProperties": False},
             },
@@ -170,16 +165,16 @@ class ChatBrain:
 
     @staticmethod
     def render(t: Turn) -> str:
-        lines = [f"Где: {t.chat_label}. Проект по умолчанию для relay: {t.default_project}. Сейчас {time.strftime('%d.%m %H:%M')}."]
+        lines = [lang.t("chat.render.where", label=t.chat_label, project=t.default_project, now=time.strftime("%d.%m %H:%M"))]
         if t.state:
             lines.append(t.state)
         elif t.open_relays:
-            lines.append("Открытые запросы в сессии из этого чата (ещё без ответа):\n" + "\n".join(t.open_relays))
+            lines.append(lang.t("chat.render.open") + "\n" + "\n".join(t.open_relays))
         if t.history:
-            lines.append("История чата (старые сверху):\n" + "\n".join(t.history))
-        who = "Nanda (владелец, может давать задачи)" if t.author_is_owner else ("бот" if t.author_is_bot else "не владелец: задач не даёт")
-        lines.append(f"Новое тебе ({who}):\n" + "\n".join(f"{n} ({i}): {x}" for n, i, x in t.new))
-        lines.append("Ответь как AI Nanda (или только реакция, или ничего).")
+            lines.append(lang.t("chat.render.history") + "\n" + "\n".join(t.history))
+        who = lang.t("chat.render.who_owner") if t.author_is_owner else lang.t("chat.render.who_bot" if t.author_is_bot else "chat.render.who_other")
+        lines.append(lang.t("chat.render.new", who=who) + "\n" + "\n".join(f"{n} ({i}): {x}" for n, i, x in t.new))
+        lines.append(lang.t("chat.render.answer"))
         return "\n\n".join(lines)
 
     async def respond(self, t: Turn) -> Decision:
@@ -232,10 +227,9 @@ class ChatBrain:
             return humanize(text)
         msg = await self.client.messages.create(
             model=self.s.model, max_tokens=max(self.s.max_tokens, 600),
-            system=[{"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": rules(), "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content":
-                       f"Перепиши ответ сессии своим голосом для чата ({context}). Факты, числа, ссылки, код и имена "
-                       f"не меняй и не добавляй новых. Только текст ответа.\n\nОтвет сессии:\n{text}"}],
+                       lang.t("chat.rewrite", context=context, text=text)}],
             thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
         self.budget.add(getattr(msg, "usage", None))
         out = "".join(b.text for b in msg.content if b.type == "text").strip()

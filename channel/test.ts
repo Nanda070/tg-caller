@@ -50,29 +50,29 @@ check('tools', JSON.stringify(tools) === JSON.stringify(['busy', 'call', 'hangup
 
 await Bun.sleep(600) // SSE connects
 push({ type: 'call_started', call_id: 'abc', direction: 'incoming' })
-push({ type: 'transcript', call_id: 'abc', seq: 1, text: 'запусти тесты' })
+push({ type: 'transcript', call_id: 'abc', seq: 1, text: 'run the tests' })
 push({ type: 'busy', on: true })            // must NOT be forwarded
 push({ type: 'call_ended', call_id: 'abc', reason: 'remote_hangup', duration_s: 12, utterances: 1 })
 await Bun.sleep(500)
 const ch = got.filter(x => x.method === 'notifications/claude/channel')
 check('3 channel notifications (busy filtered)', ch.length === 3, got)
-check('transcript content+meta', ch[1]?.params.content === 'запусти тесты' && ch[1].params.meta.call_id === 'abc' && ch[1].params.meta.seq === '1' && ch[1].params.meta.event === 'transcript', ch[1])
+check('transcript content+meta', ch[1]?.params.content === 'run the tests' && ch[1].params.meta.call_id === 'abc' && ch[1].params.meta.seq === '1' && ch[1].params.meta.event === 'transcript', ch[1])
 check('meta values are strings', Object.values(ch[1]?.params.meta ?? {}).every(v => typeof v === 'string'))
 check('call_started text', ch[0]?.params.content.includes('incoming'), ch[0])
 
-push({ type: 'reply', call_id: 'abc', seq: 2, text: 'Да норм, го?' })
-push({ type: 'task', call_id: 'abc', seq: 3, summary: 'запустить тесты' })
+push({ type: 'reply', call_id: 'abc', seq: 2, text: 'Sounds fine, go?' })
+push({ type: 'task', call_id: 'abc', seq: 3, summary: 'run the tests' })
 push({ type: 'latency', call_id: 'abc', seconds: 2.1 })  // must NOT be forwarded
 await Bun.sleep(500)
 const ch2 = got.filter(x => x.method === 'notifications/claude/channel')
 check('reply + task forwarded, latency not', ch2.length === 5, ch2.length)
-check('reply content', ch2[3]?.params.meta.event === 'reply' && ch2[3].params.content.includes('Да норм'), ch2[3])
-check('task marked as TASK', ch2[4]?.params.meta.event === 'task' && ch2[4].params.content.startsWith('TASK') && ch2[4].params.content.includes('запустить тесты'), ch2[4])
+check('reply content', ch2[3]?.params.meta.event === 'reply' && ch2[3].params.content.includes('Sounds fine'), ch2[3])
+check('task marked as TASK', ch2[4]?.params.meta.event === 'task' && ch2[4].params.content.startsWith('TASK') && ch2[4].params.content.includes('run the tests'), ch2[4])
 
-const r1: any = await client.callTool({ name: 'speak', arguments: { text: 'Готово' } })
-check('speak -> /say', calls.at(-1)?.p === '/say' && calls.at(-1)?.body.text === 'Готово' && !r1.isError, calls.at(-1))
+const r1: any = await client.callTool({ name: 'speak', arguments: { text: 'Done' } })
+check('speak -> /say', calls.at(-1)?.p === '/say' && calls.at(-1)?.body.text === 'Done' && !r1.isError, calls.at(-1))
 await client.callTool({ name: 'hangup', arguments: {} }); check('hangup -> /hangup', calls.at(-1)?.p === '/hangup')
-await client.callTool({ name: 'call', arguments: { text: 'привет', listen: true } }); check('call -> /call listen', calls.at(-1)?.p === '/call' && calls.at(-1).body.listen === true, calls.at(-1))
+await client.callTool({ name: 'call', arguments: { text: 'hello', listen: true } }); check('call -> /call listen', calls.at(-1)?.p === '/call' && calls.at(-1).body.listen === true, calls.at(-1))
 await client.callTool({ name: 'busy', arguments: { on: true } }); check('busy -> /busy', calls.at(-1)?.p === '/busy' && calls.at(-1).body.on === true)
 await client.callTool({ name: 'status', arguments: {} }); check('status -> GET /status', calls.at(-1)?.m === 'GET' && calls.at(-1)?.p === '/status')
 const bad: any = await client.callTool({ name: 'speak', arguments: { text: '' } })

@@ -13,6 +13,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from . import lang_defaults  # noqa: F401  (registers the English language defaults)
+
 ROOT = Path(__file__).resolve().parent.parent
 RUN_DIR = ROOT / "run"
 SERVE_FILE = RUN_DIR / "ainanda.json"
@@ -78,7 +80,7 @@ class Settings:
         if best:
             return best
         tail = c.rstrip("/").rsplit("/", 1)[-1]
-        # worktrees like phoecord-foo or tg-caller-ainanda belong to their base project
+        # worktrees like my-app-foo or tg-caller-ainanda belong to their base project
         for p in sorted(self.projects.values(), key=lambda p: -len(p.name)):
             if tail.lower().startswith(p.name.lower()):
                 return p.name

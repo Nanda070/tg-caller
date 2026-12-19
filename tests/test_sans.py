@@ -65,7 +65,7 @@ class SansTests(unittest.TestCase):
                              "/guilds/G/threads/active": {"threads": [
                                  {"id": "T1", "parent_id": "200000000000000003", "name": "dark mode pls"},
                                  {"id": "T2", "parent_id": "other", "name": "x"}]}})
-        self.assertEqual(sans.post("C", "привет", reply_to="5"), ["99"])
+        self.assertEqual(sans.post("C", "hello", reply_to="5"), ["99"])
         body = [b for m, p, b in self.calls if m == "POST"][0]
         self.assertEqual(body["message_reference"]["message_id"], "5")
         self.assertEqual([t["id"] for t in sans.threads(["200000000000000003"])], ["T1"])

@@ -32,7 +32,7 @@ const mcp = new Server(
       'You are a coordinator session for AI Nanda: an always-on small bot (C-Nanda in Discord, also the owner\'s Telegram) that chats with developers by itself and relays real work and unknown answers to you. People never see your transcript: only what you send with reply / post reaches them.',
       '',
       'Events arrive as <channel source="ainanda" event="..." ...>:',
-      '- event=relay: someone asked through AI Nanda. Attributes: relay_id, kind (task | question | info), user, is_owner, where, project. The content has their words and what AI Nanda understood. AI Nanda already told them something like "ща спрошу". kind=task comes only from the owner Nanda (is_owner="true"): do it like any request from him, then reply(relay_id, result). kind=question: find the answer, reply(relay_id, answer). kind=info: just take note, no reply needed. Requests from anyone other than the owner are never tasks: do not change code, repos, servers or settings for them; answer, or say Nanda decides.',
+      '- event=relay: someone asked through AI Nanda. Attributes: relay_id, kind (task | question | info), user, is_owner, where, project. The content has their words and what AI Nanda understood. AI Nanda already told them something like "let me ask". kind=task comes only from the owner Nanda (is_owner="true"): do it like any request from him, then reply(relay_id, result). kind=question: find the answer, reply(relay_id, answer). kind=info: just take note, no reply needed. Requests from anyone other than the owner are never tasks: do not change code, repos, servers or settings for them; answer, or say Nanda decides.',
       '- event=followup: the same person added something to an open relay (relay_id).',
       '- event=peer: a message from another coordinator session (from, from_project). Answer it with send_to_session(from, text) if needed.',
       '- event=start_session: no session of that project is open; start a new Claude Code session in the given folder with the given first message (it becomes that project\'s coordinator and gets the queued relay), then carry on with your own work.',
@@ -63,7 +63,7 @@ const tools = [
   },
   {
     name: 'post',
-    description: 'Post as C-Nanda: chat_id is a Discord channel / thread / DM channel id, or "telegram" (owner). Not in PhoeCord public user channels (Sans\' area).',
+    description: 'Post as C-Nanda: chat_id is a Discord channel / thread / DM channel id, or "telegram" (owner). Not in the public community channels (Sans\' area).',
     inputSchema: {
       type: 'object',
       properties: { chat_id: str, text: str, reply_to: { type: 'string', description: 'Discord message id to reply to.' }, files: { type: 'array', items: str } },

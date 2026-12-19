@@ -15,6 +15,8 @@ from typing import Protocol
 
 from . import persona
 from .chat import ChatBrain, Decision, Turn, humanize, is_ban_question
+from tgcaller import lang
+
 from .config import Settings, preview
 from .hub import Hub, Relay
 
@@ -108,7 +110,7 @@ class Engine:
         p = self.platforms[last.platform]
         is_owner = last.author_id == self.s.owner_id
         if last.author_is_bot and not self._bot_budget_ok(last.chat_id):
-            log.info("bot loop guard: молчу / silent in %s", last.chat_id)
+            log.info("bot loop guard: silent in %s", last.chat_id)
             return Decision(skipped="bot loop")
         async with self._locks[last.chat_id]:
             hist = await p.history(last.chat_id, self.s.history_messages, before=batch[0].message_id)
@@ -116,7 +118,7 @@ class Engine:
                       if r.source == last.platform and r.chat_id == last.chat_id]
             turn = Turn(source=last.platform, chat_label=p.chat_label(last.chat_id),
                         default_project=p.default_project(last.chat_id), history=hist,
-                        new=[(m.author_name, m.author_id, m.text + (f" [+{m.attachments} влож.]" if m.attachments else ""))
+                        new=[(m.author_name, m.author_id, m.text + (lang.t("chat.attach", n=m.attachments) if m.attachments else ""))
                              for m in batch],
                         author_is_owner=is_owner, author_is_bot=last.author_is_bot, open_relays=opened,
                         state=persona.state_block(self.hub, sorted(self.s.projects), source=last.platform,
@@ -156,15 +158,14 @@ class Engine:
 
     async def _ban_note(self, m: Msg) -> None:
         """No answer at all; the owner's session hears that it was asked (once per person per hour)."""
-        log.info("вопрос про баны/ToS: не отвечаю / ban question ignored (%s)", m.author_name)
+        log.info("ban question ignored (%s)", m.author_name)
         if time.time() - self._ban_noted.get(m.author_id, 0) < BAN_NOTE_COOLDOWN_S:
             return
         self._ban_noted[m.author_id] = time.time()
         p = self.platforms[m.platform]
         r = self.hub.new_relay(project=self.s.default_project, source="note", chat_id=m.chat_id, message_id=m.message_id,
                                author_id=m.author_id, author_name=m.author_name, is_owner=False, kind="info",
-                               text=m.text, summary=f"{m.author_name} спросил про баны/ToS/риск в {p.chat_label(m.chat_id)}. "
-                                                    "AI Nanda не отвечал (правило владельца). Ответ не нужен.",
+                               text=m.text, summary=lang.t("chat.ban_relay_summary", name=m.author_name, where=p.chat_label(m.chat_id)),
                                channel_name=p.chat_label(m.chat_id))
         await self.hub.route(r)
 

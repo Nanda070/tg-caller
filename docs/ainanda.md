@@ -1,6 +1,6 @@
 # AI Nanda: always-on service (Discord bot + Telegram text + coordinator sessions)
 
-`ainanda-serve` is a local service that gives one persona, "AI Nanda", a voice in Discord, in Telegram text and in phone calls, and routes work requests to Claude Code sessions ("coordinators") of your projects. The persona prompt text is Russian-language and lives in `ainanda/persona.py`; configure everything else in `ainanda.toml` (copy [`ainanda.example.toml`](../ainanda.example.toml); the file is gitignored because it holds your ids and paths).
+`ainanda-serve` is a local service that gives one persona, "AI Nanda", a voice in Discord, in Telegram text and in phone calls, and routes work requests to Claude Code sessions ("coordinators") of your projects. The persona prompts and canned texts are English by default (`ainanda/lang_defaults.py`) and can be replaced per language, see [Language and persona](#language-and-persona); configure everything else in `ainanda.toml` (copy [`ainanda.example.toml`](../ainanda.example.toml); the file is gitignored because it holds your ids and paths).
 
 ## How it works
 
@@ -108,6 +108,25 @@ uv run ainanda-serve --no-discord           # hub + Telegram only (e.g. while an
 ```
 
 Non-secret settings: `ainanda.toml`. Secrets only from `.env` files named in it: the tg-caller `.env` (`ANTHROPIC_API_KEY`) and a Discord `.env` (`DISCORD_BOT_TOKEN`). Log: `ainanda.log` (no secrets; message text truncated to 60 characters).
+
+## Language and persona
+
+Every prompt and user-facing text (persona core rules, handover rules, chat and voice style, tool descriptions, status words, the ban-question regex) is a key in `ainanda/lang_defaults.py` with an English default. The character stays the same in any language: direct, a bit cheeky, short, friendly teasing, swearing allowed, no officialese.
+
+To use another language or tweak the persona, put the keys you want to change into a TOML file (or a directory of `*.toml` files) outside git and point at it in `ainanda.toml`:
+
+```toml
+[ainanda]
+lang_pack = "lang.local"      # relative to the repo root; `lang.local/` is gitignored
+```
+
+```toml
+# lang.local/ainanda.toml: any subset of the keys, dotted keys must be quoted
+"persona.voice_style" = "..."
+"chat.ban_re" = "(\\bban\\b|...)"
+```
+
+Keys that are not overridden keep the English default. `tgcaller/lang.py` documents the loader (the `LANG_PACK` environment variable and the `lang_pack` key in `config.toml` work too). Projects, aliases and routing are configuration (`[ainanda.projects.*]`), nothing project-specific is in the code.
 
 ## Moving a Discord token to the service
 

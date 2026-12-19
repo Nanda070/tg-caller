@@ -23,7 +23,7 @@ const srv = Bun.serve({
       regs.push(u.searchParams)
       let ctl: ReadableStreamDefaultController
       const body = new ReadableStream({
-        start(c) { ctl = c; subs.add(c); c.enqueue(enc.encode(': connected\n\n')); c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'hello', coord_id: 'phoecord-1-2', project: 'phoecord' })}\n\n`)) },
+        start(c) { ctl = c; subs.add(c); c.enqueue(enc.encode(': connected\n\n')); c.enqueue(enc.encode(`data: ${JSON.stringify({ type: 'hello', coord_id: 'my-app-1-2', project: 'my-app' })}\n\n`)) },
         cancel() { subs.delete(ctl) },
       })
       return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
@@ -49,7 +49,7 @@ const got: any[] = []
 client.fallbackNotificationHandler = async n => { got.push(n) }
 await client.connect(new StdioClientTransport({
   command: 'bun', args: ['server.ts'], cwd: import.meta.dir,
-  env: { ...(process.env as any), AINANDA_STATE_DIR: dir, AINANDA_COORDINATOR: '1', AINANDA_CLAUDE_PID: '4242', AINANDA_CWD: 'C:/code/phoecord' },
+  env: { ...(process.env as any), AINANDA_STATE_DIR: dir, AINANDA_COORDINATOR: '1', AINANDA_CLAUDE_PID: '4242', AINANDA_CWD: 'C:/code/my-app' },
 }))
 
 const caps: any = client.getServerCapabilities()
@@ -59,27 +59,27 @@ const names = (await client.listTools()).tools.map(t => t.name).sort()
 check('tools', JSON.stringify(names) === JSON.stringify(['edit', 'fetch_messages', 'handover', 'post', 'react', 'relays', 'reply', 'send_to_session', 'sessions', 'status']), names)
 
 await Bun.sleep(800)
-check('registered with cwd + claude pid', regs.length === 1 && regs[0].get('cwd') === 'C:/code/phoecord' && regs[0].get('claude_pid') === '4242', regs.map(String))
-push({ type: 'relay', id: 'r1', project: 'phoecord', source: 'discord', chat_id: '10', message_id: '20', author_id: '100000000000000001', author_name: 'Nanda', is_owner: true, kind: 'task', text: 'го релиз', summary: 'релиз 1.3.4', channel_name: 'Discord #general', followups: [] })
-push({ type: 'followup', relay_id: 'r1', author_name: 'Nanda', text: 'и changelog' })
-push({ type: 'peer', from: 'VALORANT-9-9', from_project: 'VALORANT', text: 'глянь деплой' })
+check('registered with cwd + claude pid', regs.length === 1 && regs[0].get('cwd') === 'C:/code/my-app' && regs[0].get('claude_pid') === '4242', regs.map(String))
+push({ type: 'relay', id: 'r1', project: 'my-app', source: 'discord', chat_id: '10', message_id: '20', author_id: '100000000000000001', author_name: 'Nanda', is_owner: true, kind: 'task', text: 'go release', summary: 'release 1.3.4', channel_name: 'Discord #general', followups: [] })
+push({ type: 'followup', relay_id: 'r1', author_name: 'Nanda', text: 'and the changelog' })
+push({ type: 'peer', from: 'my-site-9-9', from_project: 'my-site', text: 'check the deploy' })
 await Bun.sleep(400)
 const ch = got.filter(x => x.method === 'notifications/claude/channel')
 check('3 notifications (hello not forwarded)', ch.length === 3, got)
-check('relay content + meta', ch[0]?.params.content.includes('го релиз') && ch[0].params.meta.relay_id === 'r1' && ch[0].params.meta.is_owner === 'true' && ch[0].params.meta.kind === 'task', ch[0])
+check('relay content + meta', ch[0]?.params.content.includes('go release') && ch[0].params.meta.relay_id === 'r1' && ch[0].params.meta.is_owner === 'true' && ch[0].params.meta.kind === 'task', ch[0])
 check('meta values are strings', ch.every(c => Object.values(c.params.meta).every(v => typeof v === 'string')))
-check('peer', ch[2]?.params.meta.from === 'VALORANT-9-9' && ch[2].params.content === 'глянь деплой', ch[2])
+check('peer', ch[2]?.params.meta.from === 'my-site-9-9' && ch[2].params.content === 'check the deploy', ch[2])
 
-let r: any = await client.callTool({ name: 'reply', arguments: { relay_id: 'r1', text: 'вышел' } })
+let r: any = await client.callTool({ name: 'reply', arguments: { relay_id: 'r1', text: 'shipped' } })
 check('reply ok', !r.isError, r)
 const last = calls.at(-1)
-check('reply carries coord_id', last.p === '/coord/reply' && last.body.coord_id === 'phoecord-1-2' && last.body.final === true, last)
+check('reply carries coord_id', last.p === '/coord/reply' && last.body.coord_id === 'my-app-1-2' && last.body.final === true, last)
 r = await client.callTool({ name: 'reply', arguments: { relay_id: 'bad', text: 'x' } })
 check('reply error surfaces', r.isError && r.content[0].text.includes('not found'), r)
-await client.callTool({ name: 'send_to_session', arguments: { to: 'VALORANT', text: 'ок' } })
-check('send_to_session', calls.at(-1).p === '/coord/send' && calls.at(-1).body.to === 'VALORANT', calls.at(-1))
+await client.callTool({ name: 'send_to_session', arguments: { to: 'my-site', text: 'ok' } })
+check('send_to_session', calls.at(-1).p === '/coord/send' && calls.at(-1).body.to === 'my-site', calls.at(-1))
 r = await client.callTool({ name: 'sessions', arguments: {} })
-check('sessions says who you are', JSON.parse(r.content[0].text).you === 'phoecord-1-2', r)
+check('sessions says who you are', JSON.parse(r.content[0].text).you === 'my-app-1-2', r)
 
 await client.close()
 srv.stop(true)

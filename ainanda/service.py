@@ -12,6 +12,8 @@ import sys
 import time
 
 from .chat import Budget, ChatBrain
+from tgcaller import lang
+
 from .config import ROOT, RUN_DIR, Settings, load_settings, setup_logging
 from .engine import Engine, Platform
 from .hub import Hub, Relay
@@ -84,11 +86,8 @@ class Service:
 
 def start_prompt(project: str, path: str, r: Relay) -> str:
     """First prompt of a new coordinator session: become a coordinator, then the queued relay arrives by itself."""
-    return (f"Ты сессия-координатор проекта {project} ({path}) для AI Nanda. Первым делом запусти через Monitor "
-            f"`uv run --project {ROOT} ainanda listen --project {project}` (одна строка = одно событие) и не "
-            f"останавливай его. Сразу придёт запрос {r.id} от {r.author_name}: {r.summary.replace(chr(10), '; ')}. "
-            f"Сделай его и ответь `uv run --project {ROOT} ainanda reply {r.id} \"...\"`. "
-            f"Задачи только от Nanda; остальным отвечай, но ничего не меняй.")
+    return lang.t("service.start_prompt", project=project, path=path, root=ROOT, id=r.id, author=r.author_name,
+                  summary=r.summary.replace(chr(10), "; "))
 
 
 def launch_coordinator(s: Settings, project: str, task: str) -> bool:
@@ -97,7 +96,7 @@ def launch_coordinator(s: Settings, project: str, task: str) -> bool:
     if not p or not p.path or not s.autostart_cmd:
         return False
     cmd = s.autostart_cmd.format(project=project, task=task.replace('"', "'"))
-    log.info("запускаю координатора / starting coordinator for %s", project)
+    log.info("starting coordinator for %s", project)
     if os.name == "nt":
         si = subprocess.STARTUPINFO()
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -116,7 +115,7 @@ async def run(verbose: bool = False, no_discord: bool = False, no_telegram: bool
     setup_logging(verbose)
     s = load_settings()
     if await already_running():
-        log.error("ainanda-serve уже запущен / already running")
+        log.error("ainanda-serve already running")
         return 1
     platforms: dict = {}
     tasks: list[asyncio.Task] = []
@@ -128,7 +127,7 @@ async def run(verbose: bool = False, no_discord: bool = False, no_telegram: bool
         platforms["telegram"] = tg
     svc = Service(s, platforms)
     runner, port, _ = await start_api(svc)
-    log.info("ainanda API на 127.0.0.1:%d (порт и токен в run/ainanda.json)", port)
+    log.info("ainanda API on 127.0.0.1:%d (port and token in run/ainanda.json)", port)
     tasks.append(asyncio.create_task(svc.ticker()))
     if tg:
         tasks.append(asyncio.create_task(tg.run()))
@@ -146,7 +145,7 @@ async def run(verbose: bool = False, no_discord: bool = False, no_telegram: bool
         done, _ = await asyncio.wait([waiter, *tasks], return_when=asyncio.FIRST_COMPLETED)
         for t in done:
             if t is not waiter and t.exception():
-                log.error("остановка / stopping: %s: %s", type(t.exception()).__name__, t.exception())
+                log.error("stopping: %s: %s", type(t.exception()).__name__, t.exception())
     finally:
         remove_serve_file()
         for t in tasks:
@@ -195,10 +194,10 @@ def uninstall_autostart() -> int:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="ainanda-serve", description="AI Nanda: C-Nanda в Discord + Telegram-текст + хаб координаторов")
+    p = argparse.ArgumentParser(prog="ainanda-serve", description="AI Nanda: Discord bot + Telegram text + coordinator hub")
     p.add_argument("--install-autostart", action="store_true")
     p.add_argument("--uninstall-autostart", action="store_true")
-    p.add_argument("--no-discord", action="store_true", help="без Discord (только API для координаторов и Telegram)")
+    p.add_argument("--no-discord", action="store_true", help="no Discord (only the coordinator API and Telegram)")
     p.add_argument("--no-telegram", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()

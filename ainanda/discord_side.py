@@ -16,6 +16,8 @@ from pathlib import Path
 import discord
 
 from .chat import humanize
+from tgcaller import lang
+
 from .config import Settings, preview, secret
 from .engine import Engine, Msg
 from .gate import Gate, Incoming
@@ -78,7 +80,7 @@ class DiscordSide:
 
         @c.event
         async def on_ready():
-            log.info("discord: вошёл как / logged in as %s", c.user)
+            log.info("discord: logged in as %s", c.user)
             self.ready.set()
 
         @c.event
@@ -135,7 +137,7 @@ class DiscordSide:
     def _line(self, m: discord.Message) -> str:
         t = " ".join((m.content or "").split())[:300]
         if m.attachments:
-            t += f" [+{len(m.attachments)} влож.]"
+            t += lang.t("chat.attach", n=len(m.attachments))
         return f"[{m.created_at.astimezone().strftime('%H:%M')}] {m.author.display_name}: {t}"
 
     async def _on_message(self, m: discord.Message) -> None:
@@ -168,7 +170,7 @@ class DiscordSide:
         if not v.deliver:
             return
         text = (m.content or "").replace(f"<@{bot_id}>", "").replace(f"<@!{bot_id}>", "").strip()
-        log.info("discord <- %s в %s: %r", m.author.display_name, cid, preview(text))
+        log.info("discord <- %s in %s: %r", m.author.display_name, cid, preview(text))
         await self.engine.incoming(Msg("discord", cid, str(m.id), str(m.author.id), m.author.display_name, text,
                                        author_is_bot=m.author.bot, reply_to=str(ref.message_id) if ref and ref.message_id else "",
                                        attachments=len(m.attachments)))
@@ -187,7 +189,7 @@ class DiscordSide:
         ch = await self._channel(chat_id)
         parent = str(getattr(ch, "parent_id", "") or "")
         if chat_id in self.s.public_channels or parent in self.s.public_channels:
-            raise PermissionError("public PhoeCord channel: C-Nanda does not post there (Sans' area)")
+            raise PermissionError("public public community channel: C-Nanda does not post there (Sans' area)")
         return ch
 
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:
@@ -260,7 +262,7 @@ class DiscordSide:
         if ch is None:
             return f"Discord {chat_id}"
         if isinstance(ch, discord.DMChannel):
-            return f"Discord, личка с {ch.recipient.display_name if ch.recipient else '?'}"
+            return lang.t("chat.label.discord_dm", name=ch.recipient.display_name if ch.recipient else "?")
         guild = getattr(getattr(ch, "guild", None), "name", "")
         return f"Discord #{ch.name} ({guild})"
 

@@ -22,6 +22,9 @@ import time
 
 import aiohttp
 
+from tgcaller import lang
+
+from . import lang_defaults  # noqa: F401
 from .config import CHANNEL_SERVE_FILE, SERVE_FILE
 
 log = logging.getLogger("tgcall")
@@ -32,7 +35,7 @@ PROJECT_RE = re.compile(r"^\[([\w.-]+)\]\s*")
 
 
 def split_project(summary: str, default: str = "") -> tuple[str, str]:
-    """'[phoecord] сделай X' -> ('phoecord', 'сделай X')."""
+    """'[my-app] do X' -> ('my-app', 'do X')."""
     m = PROJECT_RE.match(summary or "")
     if m:
         return m.group(1), summary[m.end():].strip()
@@ -93,15 +96,13 @@ class AinandaLink:
 def dispatch_tool(projects: list[str], default: str) -> dict:
     return {
         "name": "dispatch_task",
-        "description": "Передать задачу или вопрос сессии-координатору проекта (код, PR, проверки, Discord, релизы, "
-                       "любые изменения, то чего ты не знаешь). Сам ты это сделать не можешь. Перед вызовом одной "
-                       "короткой фразой скажи, куда (по блоку «Куда уйдёт сейчас»).",
+        "description": lang.t("voice.tool_desc"),
         "input_schema": {
             "type": "object",
             "properties": {
-                "summary": {"type": "string", "description": "Задача по-русски, со всеми деталями из просьбы."},
+                "summary": {"type": "string", "description": lang.t("voice.tool_summary")},
                 "project": {"type": "string", "enum": projects or [default],
-                            "description": f"Проект; не ясно - {default}."},
+                            "description": lang.t("voice.tool_project", default=default)},
             },
             "required": ["summary", "project"],
         },
@@ -153,6 +154,6 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
             if not self._ctx:
                 return super().task_result(tool_input)
             p = self._project(tool_input)
-            return f"передано ({p}): {(self._ctx.get('where') or {}).get(p, 'в сессию')}"
+            return lang.t("voice.result", project=p, where=(self._ctx.get("where") or {}).get(p, lang.t("voice.result_default")))
 
     return AinandaVoiceBrain

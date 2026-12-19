@@ -4,7 +4,7 @@ Owner's rule (2026-12-19): everyone who can VIEW the dev server's general dev ch
 channel, in the other dev-server channels they can see, and in DMs. Tasks still only from the owner (chat.py).
 Mention rules come from the Discord plugin's access.json (per channel requireMention, threads inherit the parent;
 mentionPatterns), default: mention required in guild channels, never in DMs.
-The PhoeCord public user channels are never read (Sans' area).
+The public community channels are never read (Sans' area).
 """
 from __future__ import annotations
 

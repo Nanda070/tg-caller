@@ -13,6 +13,8 @@ import re
 import time
 from pathlib import Path
 
+from tgcaller import lang
+
 from .config import Settings
 
 log = logging.getLogger("ainanda")
@@ -79,15 +81,15 @@ class Knowledge:
         parts = []
         agent = _read(self.s.agent_md)
         if agent:
-            parts.append("## Файл персоны AI Nanda (AGENT.md: люди, каналы, голос)\n" + agent.strip())
+            parts.append(lang.t("knowledge.agent_header") + agent.strip())
         for p in self.s.projects.values():
-            block = [f"## Проект {p.name}" + (f" (repo {p.repo})" if p.repo else ""), p.about]
+            block = [lang.t("knowledge.project", name=p.name) + (f" (repo {p.repo})" if p.repo else ""), p.about]
             readme = _strip_md(_read(Path(p.path) / "README.md", 4000)) if p.path else ""
             if readme:
-                block.append("README (начало):\n" + readme)
+                block.append(lang.t("knowledge.readme") + readme)
             tasks = phase2_tasks(_read(Path(p.path) / "docs" / "phase-2-plugins" / "README.md")) if p.path else ""
             if tasks:
-                block.append("Задачи фазы 2 (задача, плагин, владелец, релиз, статус):\n" + tasks)
+                block.append(lang.t("knowledge.tasks") + tasks)
             parts.append("\n".join(x for x in block if x))
         return "\n\n".join(parts)
 
@@ -104,7 +106,7 @@ class Knowledge:
         return self._dynamic
 
     async def _gh_snapshot(self) -> str:
-        lines = [time.strftime("## Открытые PR и issues (снимок %H:%M)")]
+        lines = [time.strftime(lang.t("knowledge.gh_header"))]
         for p in self.s.projects.values():
             if not p.repo:
                 continue
@@ -115,7 +117,7 @@ class Knowledge:
                     continue
                 items = "; ".join(f"#{d['number']} {d['title'][:70]} ({(d.get('author') or {}).get('login', '?')})"
                                   for d in data)
-                lines.append(f"{p.repo} {kind}s open ({len(data)}{'+' if len(data) >= 15 else ''}): {items or 'нет'}")
+                lines.append(f"{p.repo} {kind}s open ({len(data)}{'+' if len(data) >= 15 else ''}): {items or lang.t('knowledge.none')}")
         return "\n".join(lines)
 
 

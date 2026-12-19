@@ -22,6 +22,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from tgcaller import lang
+
 from .config import Settings, preview
 from .session_info import describe, read_info, transcript_path
 
@@ -150,7 +152,7 @@ class Hub:
             c = Coord(cid, project, cwd, started, pid, claude_pid, name, registered=now, last_active=now,
                       project_fixed=fixed)
             self.coords[cid] = c
-            log.info("координатор подключён / coordinator %s (%s)", cid, cwd)
+            log.info("coordinator connected %s (%s)", cid, cwd)
             link = (self.pending_links.pop(claude_pid, None) if claude_pid else None) or \
                 (self.pending_links.pop(session_id, None) if session_id else None)
             if link:
@@ -225,7 +227,7 @@ class Hub:
             c.cwd = cwd
             new = self.s.project_for_cwd(cwd)
             if new != c.project:
-                log.info("координатор %s: проект / project %s -> %s", c.id, c.project, new)
+                log.info("coordinator %s: project %s -> %s", c.id, c.project, new)
                 c.project = new
                 if c.connections:
                     self.flush(new)
@@ -271,7 +273,7 @@ class Hub:
         """Where a relay for project would go right now, in words (for the brains: "say where it went")."""
         c = self.pick(project)
         if c is None:
-            return {"project": project, "session": None, "text": f"по {project} сейчас нет открытой сессии: встанет в очередь"}
+            return {"project": project, "session": None, "text": lang.t("hub.where.none", project=project)}
         return {"project": project, "session": c.id, "text": c.describe(self.now(), self.s)}
 
     def relay_state(self, r: Relay) -> str:
@@ -279,11 +281,12 @@ class Hub:
         c = self.coords.get(r.coord_id)
         if r.status == "answered" or r.answers:
             last = r.answers[-1] if r.answers else ""
-            return f"ответила: «{preview(last, 120)}»" if r.status == "answered" else f"пишет: «{preview(last, 100)}»"
+            return (lang.t("hub.state.answered", text=preview(last, 120)) if r.status == "answered"
+                    else lang.t("hub.state.writing", text=preview(last, 100)))
         if r.status == "queued":
-            return "в очереди, сессии нет"
+            return lang.t("hub.state.queued")
         if r.status == "assigned" and c:
-            return ("взяла: " if r.acked else "отправлено: ") + c.describe(self.now(), self.s)
+            return lang.t("hub.state.acked" if r.acked else "hub.state.sent") + c.describe(self.now(), self.s)
         return r.status
 
     def pick(self, project: str, exclude: str = "") -> Coord | None:
@@ -319,7 +322,7 @@ class Hub:
         c = self.pick(r.project, exclude=exclude)
         if c is None:
             r.status, r.coord_id, r.sent = "queued", "", False
-            log.info("relay %s в очередь / queued for %s: %r", r.id, r.project, preview(r.summary))
+            log.info("relay %s queued for %s: %r", r.id, r.project, preview(r.summary))
             self._save()
             if self.on_no_coordinator:
                 await self.on_no_coordinator(r.project, r)
@@ -341,7 +344,7 @@ class Hub:
             if r.status == "queued" and r.project == project:
                 r.status, r.coord_id, r.acked = "assigned", c.id, False
                 r.sent = self._push(c, r.event())
-                log.info("relay %s из очереди / from queue -> %s", r.id, c.id)
+                log.info("relay %s from queue -> %s", r.id, c.id)
                 if self.on_status:
                     asyncio.get_event_loop().create_task(self.on_status(r))
         self._save()
@@ -387,7 +390,7 @@ class Hub:
             raise KeyError(f"unknown relay {relay_id}")
         c = self.find(target)
         if note:
-            r.summary += f"\n(передано из другой сессии: {note})"
+            r.summary += lang.t("hub.handover_note", note=note)
         if c:
             r.project, r.status, r.coord_id, r.acked = c.project, "assigned", c.id, False
             r.sent = self._push(c, r.event())
@@ -415,7 +418,7 @@ class Hub:
             if c.connections == 0 and c.disconnected_at is not None and now - c.disconnected_at >= self.s.dead_after_s:
                 del self.coords[cid]
                 self.by_session.pop(c.session_id, None)
-                log.info("координатор ушёл / coordinator gone: %s", cid)
+                log.info("coordinator gone: %s", cid)
                 orphans += [r for r in self.relays.values() if r.status == "assigned" and r.coord_id == cid]
         return orphans
 
@@ -429,11 +432,11 @@ class Hub:
                     and r.status in ("queued", "assigned") and not r.answers and now - r.created < merge_window_s):
                 n = summary.strip()
                 r.summary += f"\n- {n}"
-                await self.followup(r, n, "Nanda (голосом)")
+                await self.followup(r, n, lang.t("hub.voice_author"))
                 return r, True
         r = self.new_relay(project=project, source="telegram_voice", chat_id="owner", message_id=call_key,
                            author_id=author_id, author_name="Nanda", is_owner=True, kind="task",
-                           text=summary, summary=f"- {summary.strip()}", channel_name="Telegram, голосовой звонок")
+                           text=summary, summary=f"- {summary.strip()}", channel_name=lang.t("hub.voice_channel"))
         await self.route(r)
         return r, False
 
@@ -447,7 +450,7 @@ class Hub:
         c = max(cands, key=lambda c: (c.working(now, self.s), c.last_active, c.started))
         self._push(c, {"type": "start_session", "project": project, "path": path, "relay_id": r.id,
                        "author_name": r.author_name, "summary": r.summary, "prompt": prompt})
-        log.info("прошу %s открыть сессию / asking %s to start a session for %s", c.id, c.id, project)
+        log.info("asking %s to start a session for %s", c.id, project)
         return c
 
     def open_relays(self) -> list[Relay]:

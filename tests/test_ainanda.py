@@ -21,15 +21,15 @@ from ainanda.knowledge import Knowledge, phase2_tasks
 from ainanda.service import Service
 
 OWNER = "100000000000000001"
-KEN = "100000000000000004"
+ALEX = "100000000000000004"
 GEN = "100000000000000003"
 
 
 def settings(**kw) -> Settings:
     s = Settings(debounce_s=0.05, typing=False, agent_md="", access_file="", autostart=False,
-                 owner_id=OWNER, bot_id="100000000000000002", gate_channel=GEN, default_project="phoecord", tg_project="phoecord")  # never spawn claude in tests
-    s.projects = {"phoecord": Project("phoecord", "C:/code/phoecord", "Nanda070/phoecord"),
-                  "VALORANT": Project("VALORANT", "C:/code/VALORANT", "Nanda070/VALORANT")}
+                 owner_id=OWNER, bot_id="100000000000000002", gate_channel=GEN, default_project="my-app", tg_project="my-app")  # never spawn claude in tests
+    s.projects = {"my-app": Project("my-app", "C:/code/my-app", "your-org/my-app"),
+                  "my-site": Project("my-site", "C:/code/my-site", "your-org/my-site")}
     s.public_channels = ["200000000000000001"]
     for k, v in kw.items():
         setattr(s, k, v)
@@ -55,7 +55,7 @@ class FakeAnthropic:
     async def create(self, **kw):
         self.calls.append(kw)
         blocks = []
-        for kind, val in (self.scripts.pop(0) if self.scripts else [("text", "ок")]):
+        for kind, val in (self.scripts.pop(0) if self.scripts else [("text", "ok")]):
             if kind == "text":
                 blocks.append(NS(type="text", text=val))
             elif kind == "relay":
@@ -88,13 +88,13 @@ class FakePlatform:
         return contextlib.nullcontext()
 
     async def history(self, chat_id, limit, before=None):
-        return ["[12:00] ken: йо"]
+        return ["[12:00] alex: yo"]
 
     def chat_label(self, chat_id):
         return f"#{chat_id}"
 
     def default_project(self, chat_id):
-        return "phoecord"
+        return "my-app"
 
     async def say_or_send(self, text, urgent=False, call_id=""):
         self.sent.append(("voice", text, "urgent" if urgent else None))
@@ -111,7 +111,7 @@ class HubRouting(unittest.IsolatedAsyncioTestCase):
         self.s = settings()
         self.hub = Hub(self.s, clock=self.clock)
 
-    def reg(self, started, pid, project="phoecord"):
+    def reg(self, started, pid, project="my-app"):
         c = self.hub.register(project, f"C:/code/{project}", started, pid)
         q = self.hub.connect(c)
         return c, q
@@ -122,35 +122,35 @@ class HubRouting(unittest.IsolatedAsyncioTestCase):
         new, qnew = self.reg(900, 2)          # newer, but idle since registration
         self.clock.t += 300
         self.hub.activity(old.id, "prompt")   # the old session is mid-turn right now
-        self.assertEqual(self.hub.pick("phoecord").id, old.id)
+        self.assertEqual(self.hub.pick("my-app").id, old.id)
         self.hub.activity(old.id, "stop")
         self.clock.t += 1000                  # both idle: the most recently active one wins
-        self.assertEqual(self.hub.pick("phoecord").id, old.id)
+        self.assertEqual(self.hub.pick("my-app").id, old.id)
         self.hub.touch(new)
-        self.assertEqual(self.hub.pick("phoecord").id, new.id)
+        self.assertEqual(self.hub.pick("my-app").id, new.id)
 
     async def test_newest_breaks_ties(self):
         a, _ = self.reg(100, 1)
         b, _ = self.reg(200, 2)
-        self.assertEqual(self.hub.pick("phoecord").id, b.id)
+        self.assertEqual(self.hub.pick("my-app").id, b.id)
 
     async def test_skips_idle_and_dead_sessions(self):
         c, q = self.reg(100, 1)
         self.clock.t += self.s.idle_skip_s + 1
-        self.assertIsNone(self.hub.pick("phoecord"))
+        self.assertIsNone(self.hub.pick("my-app"))
         self.hub.touch(c)
-        self.assertIsNotNone(self.hub.pick("phoecord"))
+        self.assertIsNotNone(self.hub.pick("my-app"))
         self.hub.disconnect(c, q)
-        self.assertIsNotNone(self.hub.pick("phoecord"))  # grace period
+        self.assertIsNotNone(self.hub.pick("my-app"))  # grace period
         self.clock.t += self.s.dead_after_s + 1
-        self.assertIsNone(self.hub.pick("phoecord"))
+        self.assertIsNone(self.hub.pick("my-app"))
 
     async def test_queue_then_flush_on_connect(self):
-        r = self.hub.new_relay(project="VALORANT", source="discord", chat_id="c", message_id="m", author_id=OWNER,
-                               author_name="Nanda", is_owner=True, kind="task", text="x", summary="задеплой")
+        r = self.hub.new_relay(project="my-site", source="discord", chat_id="c", message_id="m", author_id=OWNER,
+                               author_name="Nanda", is_owner=True, kind="task", text="x", summary="deploy")
         self.assertIsNone(await self.hub.route(r))
         self.assertEqual(r.status, "queued")
-        c, q = self.reg(100, 5, project="VALORANT")
+        c, q = self.reg(100, 5, project="my-site")
         self.assertEqual(q.get_nowait()["type"], "hello")
         ev = q.get_nowait()
         self.assertEqual((ev["type"], ev["id"]), ("relay", r.id))
@@ -158,7 +158,7 @@ class HubRouting(unittest.IsolatedAsyncioTestCase):
 
     async def test_dead_session_relays_are_rerouted(self):
         a, qa = self.reg(100, 1)
-        r = self.hub.new_relay(project="phoecord", source="discord", chat_id="c", message_id="m", author_id=OWNER,
+        r = self.hub.new_relay(project="my-app", source="discord", chat_id="c", message_id="m", author_id=OWNER,
                                author_name="Nanda", is_owner=True, kind="task", text="x", summary="y")
         await self.hub.route(r)
         self.assertEqual(r.coord_id, a.id)
@@ -174,8 +174,8 @@ class HubRouting(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as d:
             tr = Path(d) / "s.jsonl"
             tr.write_text("{}")
-            self.hub.link_session(4242, "sess-1", str(tr), "C:/code/phoecord")   # hook before the MCP server
-            c = self.hub.register("phoecord", "C:/code/phoecord", 100, 7, claude_pid=4242)
+            self.hub.link_session(4242, "sess-1", str(tr), "C:/code/my-app")   # hook before the MCP server
+            c = self.hub.register("my-app", "C:/code/my-app", 100, 7, claude_pid=4242)
             self.assertEqual(c.session_id, "sess-1")
             self.assertIs(self.hub.find("sess-1"), c)
             self.assertIs(self.hub.activity("sess-1", "prompt"), c)
@@ -185,32 +185,32 @@ class HubRouting(unittest.IsolatedAsyncioTestCase):
 
     async def test_send_to_session_and_handover(self):
         a, qa = self.reg(100, 1)
-        v, qv = self.reg(100, 2, project="VALORANT")
+        v, qv = self.reg(100, 2, project="my-site")
         qa.get_nowait(), qv.get_nowait()
-        self.assertEqual(self.hub.send_to_session(a.id, "VALORANT", "глянь деплой").id, v.id)
+        self.assertEqual(self.hub.send_to_session(a.id, "my-site", "check the deploy").id, v.id)
         ev = qv.get_nowait()
-        self.assertEqual((ev["type"], ev["from"], ev["text"]), ("peer", a.id, "глянь деплой"))
-        r = self.hub.new_relay(project="phoecord", source="discord", chat_id="c", message_id="m", author_id=OWNER,
+        self.assertEqual((ev["type"], ev["from"], ev["text"]), ("peer", a.id, "check the deploy"))
+        r = self.hub.new_relay(project="my-app", source="discord", chat_id="c", message_id="m", author_id=OWNER,
                                author_name="Nanda", is_owner=True, kind="task", text="x", summary="y")
         await self.hub.route(r)
         qa.get_nowait()
-        c = await self.hub.handover(r.id, "VALORANT", note="это про сайт")
+        c = await self.hub.handover(r.id, "my-site", note="this is about the site")
         self.assertEqual(c.id, v.id)
         self.assertEqual(qv.get_nowait()["id"], r.id)
         self.assertEqual(self.hub.find(v.id), v)
 
     async def test_project_from_cwd(self):
-        self.assertEqual(self.s.project_for_cwd("C:\\code\\phoecord\\crates"), "phoecord")
-        self.assertEqual(self.s.project_for_cwd("C:/code/phoecord-rel"), "phoecord")
+        self.assertEqual(self.s.project_for_cwd("C:\\code\\my-app\\crates"), "my-app")
+        self.assertEqual(self.s.project_for_cwd("C:/code/my-app-rel"), "my-app")
         self.assertEqual(self.s.project_for_cwd("D:/x/other"), "other")
 
 
 class GateTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.s = settings()
-        self.viewers = {OWNER, KEN, "999"}
+        self.viewers = {OWNER, ALEX, "999"}
         self.access = {"allowFrom": [OWNER], "groups": {GEN: {"requireMention": True, "allowFrom": []},
-                                                        "200000000000000002": {"requireMention": True, "allowFrom": [KEN]}}}
+                                                        "200000000000000002": {"requireMention": True, "allowFrom": [ALEX]}}}
 
         async def can_view(uid):
             return uid in self.viewers
@@ -237,29 +237,29 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.check(channel_id="t1", parent_id=GEN, mentions_bot=True))  # thread inherits
         self.assertFalse(await self.check(channel_id="200000000000000001", guild_id="PH", mentions_bot=True, author_id=OWNER))
         self.assertFalse(await self.check(channel_id="888", guild_id="OTHER", mentions_bot=True))
-        self.assertTrue(await self.check(channel_id="200000000000000002", guild_id="PH", author_id=KEN, mentions_bot=True))
+        self.assertTrue(await self.check(channel_id="200000000000000002", guild_id="PH", author_id=ALEX, mentions_bot=True))
         self.assertFalse(await self.check(author_id=self.s.bot_id, mentions_bot=True))
 
     async def test_mention_patterns(self):
-        self.access["mentionPatterns"] = [r"\bнанда\b"]
-        self.assertTrue(await self.check(text="нанда глянь"))
+        self.access["mentionPatterns"] = [r"\bnanda\b"]
+        self.assertTrue(await self.check(text="nanda look"))
 
 
 class Guards(unittest.TestCase):
     def test_ban_questions(self):
-        for q in ("а за phoecord не забанят?", "is it bannable", "how risky would phoecord be compared to vencord",
-                  "это против ToS?", "можно ли словить бан", "детектит ли дискорд моды", "безопасно ли для акка"):
+        for q in ("will my-app get me banned?", "is it bannable", "how risky would my-app be compared to vencord",
+                  "is this against ToS?", "can I get a ban for it", "can discord detect mods", "is it safe for my account"):
             self.assertTrue(is_ban_question(q), q)
-        for q in ("го в банк", "банан", "плагин упал", "risk of regression in the loader", "сделай бандл"):
+        for q in ("go to the bank", "banana", "the plugin crashed", "risk of regression in the loader", "make a bundle"):
             self.assertFalse(is_ban_question(q), q)
 
     def test_humanize(self):
-        self.assertEqual(humanize("готово — слил\n- AI Nanda"), "готово - слил")
+        self.assertEqual(humanize("done — merged\n- AI Nanda"), "done - merged")
         self.assertEqual(humanize("a — b `x—y` ```\nc — d\n```"), "a - b `x—y` ```\nc — d\n```")
 
     def test_phase2_parse(self):
-        t = phase2_tasks("| **P.2** | MutualGroupDMs | a live check | profile | ken | v1.0 | PLUGINS.md | ✅ |\n| x |")
-        self.assertEqual(t, "P.2 MutualGroupDMs - ken - v1.0 - ✅")
+        t = phase2_tasks("| **P.2** | MutualGroupDMs | a live check | profile | alex | v1.0 | PLUGINS.md | ✅ |\n| x |")
+        self.assertEqual(t, "P.2 MutualGroupDMs - alex - v1.0 - ✅")
 
     def test_phase2_real_file(self):
         f = Path(os.getenv("PHASE2_README", "phase-2-plugins/README.md"))  # optional local file
@@ -285,37 +285,37 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
                         {"discord": self.disc, "telegram": self.tg})
         return self.e
 
-    def msg(self, text, author=KEN, name="ken", mid="m1", **kw):
+    def msg(self, text, author=ALEX, name="alex", mid="m1", **kw):
         return Msg("discord", GEN, mid, author, name, text, **kw)
 
     async def settle(self):
         await asyncio.sleep(self.s.debounce_s * 3)
 
     async def test_small_talk_answered_by_itself(self):
-        e = self.engine([("text", "норм — пилю релиз")])
-        await e.incoming(self.msg("как дела?"))
+        e = self.engine([("text", "fine — cutting the release")])
+        await e.incoming(self.msg("how are you?"))
         await self.settle()
-        self.assertEqual(self.disc.sent, [(GEN, "норм - пилю релиз", None)])
+        self.assertEqual(self.disc.sent, [(GEN, "fine - cutting the release", None)])
         self.assertEqual(self.hub.relays, {})
         kw = self.ai.calls[0]
         self.assertEqual(kw["model"], "claude-haiku-5-5")
         self.assertEqual(kw["system"][0]["cache_control"], {"type": "ephemeral"})
-        self.assertIn("ken", kw["messages"][0]["content"])
+        self.assertIn("alex", kw["messages"][0]["content"])
 
     async def test_burst_is_debounced_into_one_call(self):
-        e = self.engine([("text", "ага")])
-        await e.incoming(self.msg("слушай", mid="m1"))
-        await e.incoming(self.msg("а кто делает P.2?", mid="m2"))
+        e = self.engine([("text", "yep")])
+        await e.incoming(self.msg("listen", mid="m1"))
+        await e.incoming(self.msg("who is doing P.2?", mid="m2"))
         await self.settle()
         self.assertEqual(len(self.ai.calls), 1)
-        self.assertIn("кто делает P.2", self.ai.calls[0]["messages"][0]["content"])
+        self.assertIn("who is doing P.2", self.ai.calls[0]["messages"][0]["content"])
 
     async def test_ban_question_no_model_no_answer_owner_told(self):
         e = self.engine()
-        sess = self.hub.register("phoecord", "C:/code/phoecord", 1, 1)
+        sess = self.hub.register("my-app", "C:/code/my-app", 1, 1)
         q = self.hub.connect(sess)
         q.get_nowait()
-        await e.incoming(self.msg("а за phoecord могут забанить?"))
+        await e.incoming(self.msg("can my-app get you banned?"))
         await self.settle()
         self.assertEqual(self.ai.calls, [])
         self.assertEqual(self.disc.sent, [])
@@ -323,48 +323,48 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((ev["type"], ev["kind"], ev["source"]), ("relay", "info", "note"))
 
     async def test_task_from_non_owner_becomes_question(self):
-        e = self.engine([("text", "ща спрошу у сессии, но решает Nanda"),
-                         ("relay", {"project": "phoecord", "kind": "task", "summary": "ken просит смержить #990"})])
-        await e.incoming(self.msg("смержи #990"))
+        e = self.engine([("text", "let me ask the session, but Nanda decides"),
+                         ("relay", {"project": "my-app", "kind": "task", "summary": "alex asks to merge #990"})])
+        await e.incoming(self.msg("merge #990"))
         await self.settle()
         (r,) = self.hub.relays.values()
         self.assertEqual((r.kind, r.status), ("question", "queued"))
         self.assertIn(("m1", "⏳"), self.disc.reacts)  # no session open: queued, visible to the person
 
     async def test_relay_round_trip_and_followup_to_same_session(self):
-        e = self.engine([("text", "кинул в сессию"),
-                         ("relay", {"project": "phoecord", "kind": "task", "summary": "релиз 1.3.4"})])
-        sess = self.hub.register("phoecord", "C:/code/phoecord", 1, 1)
+        e = self.engine([("text", "passed it to the session"),
+                         ("relay", {"project": "my-app", "kind": "task", "summary": "release 1.3.4"})])
+        sess = self.hub.register("my-app", "C:/code/my-app", 1, 1)
         q = self.hub.connect(sess)
         q.get_nowait()
-        await e.incoming(self.msg("го релиз 1.3.4", author=OWNER, name="Nanda"))
+        await e.incoming(self.msg("go release 1.3.4", author=OWNER, name="Nanda"))
         await self.settle()
         ev = q.get_nowait()
-        self.assertEqual((ev["kind"], ev["summary"], ev["is_owner"]), ("task", "релиз 1.3.4", True))
-        # the owner replies to the bot's "кинул в сессию" message: goes to the same session, no model call
+        self.assertEqual((ev["kind"], ev["summary"], ev["is_owner"]), ("task", "release 1.3.4", True))
+        # the owner replies to the bot's "passed it to the session" message: goes to the same session, no model call
         calls = len(self.ai.calls)
-        await e.incoming(self.msg("и changelog не забудь", author=OWNER, name="Nanda", mid="m9", reply_to="out1"))
+        await e.incoming(self.msg("and do not forget the changelog", author=OWNER, name="Nanda", mid="m9", reply_to="out1"))
         fu = q.get_nowait()
         self.assertEqual((fu["type"], fu["relay_id"]), ("followup", ev["id"]))
         self.assertEqual(len(self.ai.calls), calls)
         # the session answers
         r = self.hub.relays[ev["id"]]
-        ids = await e.deliver(r, "готово — 1.3.4 вышел")
-        self.assertEqual(self.disc.sent[-1], (GEN, "готово - 1.3.4 вышел", "m1"))
+        ids = await e.deliver(r, "done — 1.3.4 is out")
+        self.assertEqual(self.disc.sent[-1], (GEN, "done - 1.3.4 is out", "m1"))
         self.assertEqual(e.msg_relay[("discord", ids[0])], r.id)
 
     async def test_react_only(self):
         e = self.engine([("react", "👍")])
-        await e.incoming(self.msg("лан, понял"))
+        await e.incoming(self.msg("ok, got it"))
         await self.settle()
         self.assertEqual(self.disc.sent, [])
         self.assertEqual(self.disc.reacts, [("m1", "👍")])
 
     async def test_bot_loop_guard(self):
         self.s.bot_reply_limit = 2
-        e = self.engine(*[[("text", f"ответ {i}")] for i in range(5)])
+        e = self.engine(*[[("text", f"answer {i}")] for i in range(5)])
         for i in range(4):
-            await e.incoming(self.msg(f"ai ken {i}", author="100000000000000005", name="AI Ken", mid=f"b{i}",
+            await e.incoming(self.msg(f"other bot {i}", author="100000000000000005", name="Other Bot", mid=f"b{i}",
                                       author_is_bot=True))
             await self.settle()
         self.assertEqual(len(self.disc.sent), 2)
@@ -372,22 +372,22 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_budget_exhausted(self):
         self.s.daily_call_cap = 0
         e = self.engine()
-        await e.incoming(self.msg("йо"))
-        await e.incoming(self.msg("сделай релиз", author=OWNER, name="Nanda", mid="m5"))
+        await e.incoming(self.msg("yo"))
+        await e.incoming(self.msg("cut a release", author=OWNER, name="Nanda", mid="m5"))
         await self.settle()
         self.assertEqual(self.ai.calls, [])
         (r,) = self.hub.relays.values()
         self.assertEqual((r.author_id, r.kind), (OWNER, "task"))
 
     async def test_telegram_text_and_voice_delivery(self):
-        e = self.engine([("text", "ща гляну")])
-        await e.incoming(Msg("telegram", "owner", "5", OWNER, "Nanda", "как там билд?"))
+        e = self.engine([("text", "will look")])
+        await e.incoming(Msg("telegram", "owner", "5", OWNER, "Nanda", "how is the build?"))
         await self.settle()
-        self.assertEqual(self.tg.sent, [("owner", "ща гляну", None)])
-        r = self.hub.new_relay(project="phoecord", source="telegram_voice", chat_id="owner", message_id="c1",
+        self.assertEqual(self.tg.sent, [("owner", "will look", None)])
+        r = self.hub.new_relay(project="my-app", source="telegram_voice", chat_id="owner", message_id="c1",
                                author_id=OWNER, author_name="Nanda", is_owner=True, kind="task", text="x", summary="x")
-        await e.deliver(r, "билд зелёный")
-        self.assertEqual(self.tg.sent[-1], ("voice", "билд зелёный", None))
+        await e.deliver(r, "build is green")
+        self.assertEqual(self.tg.sent[-1], ("voice", "build is green", None))
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
@@ -427,24 +427,24 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_round_trip(self):
         got, ready = [], asyncio.Event()
-        t = asyncio.create_task(self.events("cwd=C:/code/phoecord&started=100&pid=7&claude_pid=55", got, ready))
+        t = asyncio.create_task(self.events("cwd=C:/code/my-app&started=100&pid=7&claude_pid=55", got, ready))
         await asyncio.wait_for(ready.wait(), 3)
         self.assertEqual(got[0]["type"], "hello")
         cid = got[0]["coord_id"]
         async with self.http.post(self.base + "/coord/hook", json={"event": "session_start", "session_id": "S1",
                                                                      "claude_pid": 55, "transcript_path": ""}) as r:
             self.assertEqual((await r.json())["coord_id"], cid)
-        r0 = self.svc.hub.new_relay(project="phoecord", source="discord", chat_id=GEN, message_id="m1", author_id=OWNER,
+        r0 = self.svc.hub.new_relay(project="my-app", source="discord", chat_id=GEN, message_id="m1", author_id=OWNER,
                                     author_name="Nanda", is_owner=True, kind="task", text="t", summary="s")
         await self.svc.hub.route(r0)
         await asyncio.sleep(0.2)
         self.assertEqual(got[-1]["id"], r0.id)
-        async with self.http.post(self.base + "/coord/reply", json={"coord_id": cid, "relay_id": r0.id, "text": "сделал"}) as r:
+        async with self.http.post(self.base + "/coord/reply", json={"coord_id": cid, "relay_id": r0.id, "text": "done"}) as r:
             d = await r.json()
             self.assertTrue(d["ok"], d)
-        self.assertEqual(self.disc.sent[-1], (GEN, "сделал", "m1"))
+        self.assertEqual(self.disc.sent[-1], (GEN, "done", "m1"))
         self.assertEqual(r0.status, "answered")
-        async with self.http.post(self.base + "/coord/post", json={"coord_id": cid, "chat_id": "123", "text": "йо"}) as r:
+        async with self.http.post(self.base + "/coord/post", json={"coord_id": cid, "chat_id": "123", "text": "yo"}) as r:
             self.assertTrue((await r.json())["ok"])
         async with self.http.get(self.base + "/sessions") as r:
             ss = (await r.json())["sessions"]
@@ -472,8 +472,8 @@ class ListenCli(ApiTests):
             sf.write_text(json.dumps({"port": self.port, "token": "tok"}))
             with mock.patch.object(cli, "CHANNEL_SERVE_FILE", sf), mock.patch.object(cli, "SERVE_FILE", sf), \
                     mock.patch.dict("os.environ", {"CLAUDE_PID": "321"}):
-                ident = cli.Identity("phoecord", "abcdef1234")
-                self.assertEqual(ident.key, "phoecord-abcdef12")
+                ident = cli.Identity("my-app", "abcdef1234")
+                self.assertEqual(ident.key, "my-app-abcdef12")
 
                 def run(out, secs):
                     th = threading.Thread(target=cli.listen, args=(ident, out, secs, 0.2), daemon=True)
@@ -483,16 +483,16 @@ class ListenCli(ApiTests):
                 out1 = io.StringIO()
                 th = run(out1, 1.5)
                 for _ in range(40):
-                    if "phoecord-abcdef12" in self.svc.hub.coords:
+                    if "my-app-abcdef12" in self.svc.hub.coords:
                         break
                     await asyncio.sleep(0.05)
-                c = self.svc.hub.coords["phoecord-abcdef12"]
+                c = self.svc.hub.coords["my-app-abcdef12"]
                 self.assertEqual((c.session_id, c.claude_pid), ("abcdef1234", 321))
                 self.assertIs(self.svc.hub.find("abcdef1234"), c)       # hooks can mark it busy by session id
-                mk = lambda s: self.svc.hub.new_relay(project="phoecord", source="discord", chat_id=GEN, message_id="m",
+                mk = lambda s: self.svc.hub.new_relay(project="my-app", source="discord", chat_id=GEN, message_id="m",
                                                       author_id=OWNER, author_name="Nanda", is_owner=True, kind="task",
                                                       text=s, summary=s)
-                r1 = mk("первый")
+                r1 = mk("first")
                 await self.svc.hub.route(r1)
                 await asyncio.to_thread(th.join, 5)
                 lines = [json.loads(l) for l in out1.getvalue().splitlines()]
@@ -505,7 +505,7 @@ class ListenCli(ApiTests):
                     if c.connections == 0:
                         break
                     await asyncio.sleep(0.05)
-                r2 = mk("пока никого")
+                r2 = mk("nobody yet")
                 await self.svc.hub.route(r2)
                 self.assertEqual((r2.coord_id, r2.acked), (c.id, False))
                 out2 = io.StringIO()
@@ -514,7 +514,7 @@ class ListenCli(ApiTests):
                 ids = [json.loads(l).get("relay_id") for l in out2.getvalue().splitlines()]
                 self.assertIn(r2.id, ids)          # re-attached to the same record, got what it missed
                 self.assertNotIn(r1.id, ids)       # already acked: not repeated
-                self.assertEqual(len([k for k in self.svc.hub.coords if k.startswith("phoecord")]), 1)
+                self.assertEqual(len([k for k in self.svc.hub.coords if k.startswith("my-app")]), 1)
 
 
 class HookE2E(ApiTests):
@@ -533,20 +533,20 @@ class HookE2E(ApiTests):
             self.skipTest("run bun install in ainanda-channel")
         with tempfile.TemporaryDirectory() as d:
             Path(d, "serve.json").write_text(json.dumps({"port": self.port, "token": "tok"}))
-            c = self.svc.hub.register("", "C:/code/phoecord", 100, 1, claude_pid=777)
+            c = self.svc.hub.register("", "C:/code/my-app", 100, 1, claude_pid=777)
             env = {**os.environ, "AINANDA_STATE_DIR": d, "AINANDA_CLAUDE_PID": "777", "AINANDA_COORDINATOR": "1"}
 
             def hook(event, payload):
                 return asyncio.to_thread(subprocess.run, [bun, str(plugin / "hook.ts"), event], input=json.dumps(payload),
                                          text=True, env=env, capture_output=True, timeout=20)
 
-            p = await hook("session_start", {"session_id": "S9", "cwd": "C:/code/VALORANT", "transcript_path": ""})
+            p = await hook("session_start", {"session_id": "S9", "cwd": "C:/code/my-site", "transcript_path": ""})
             self.assertEqual((p.returncode, p.stdout), (0, ""))   # silent, never blocks
             for _ in range(50):
                 if c.session_id == "S9":
                     break
                 await asyncio.sleep(0.1)
-            self.assertEqual((c.session_id, c.project), ("S9", "VALORANT"))  # real folder comes from the hook
+            self.assertEqual((c.session_id, c.project), ("S9", "my-site"))  # real folder comes from the hook
             await hook("prompt", {"session_id": "S9"})
             self.assertTrue(c.busy)
             await hook("stop", {"session_id": "S9"})

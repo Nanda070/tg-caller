@@ -1,8 +1,8 @@
 # Copy to sans.toml (gitignored) and fill in your own ids and paths.
-# sans CLI (PhoeCord's user-facing bot Sans, REST only). Separate from AI Nanda: used only by coordinator sessions.
+# sans CLI (a community-facing Discord bot, REST only). Separate from AI Nanda: used only by coordinator sessions.
 [sans]
 forums = ["200000000000000003", "200000000000000004"]   # forum channels scanned by `sans forums` by default
-guild_id = "300000000000000001"   # PhoeCord guild (channels outside it are refused)
+guild_id = "300000000000000001"   # community guild (channels outside it are refused)
 env = "C:/Users/YOU/.claude/channels/discord-sans/.env"   # DISCORD_BOT_TOKEN of Sans (never printed)
 bot_id = "300000000000000002"
 every_s = 40                       # watch: poll interval

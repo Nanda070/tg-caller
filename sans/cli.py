@@ -1,4 +1,4 @@
-"""`sans`: Sans (PhoeCord's user-facing bot), a tool for coordinator sessions only. Not part of AI Nanda:
+"""`sans`: Sans (a community-facing bot), a tool for coordinator sessions only. Not part of AI Nanda:
 AI Nanda (ainanda-serve, C-Nanda) never posts as Sans and this module imports nothing from it.
 REST only, never a gateway connection, never DMs (they belong to the modmail program on the same token).
 Settings: sans.toml (repo root). Token: DISCORD_BOT_TOKEN from the .env file it names.
@@ -120,13 +120,13 @@ class Sans:
         self._checked: dict[str, dict] = {}
 
     def check_channel(self, cid: str) -> dict:
-        """Refuse DMs (modmail's) and channels outside the PhoeCord guild."""
+        """Refuse DMs (modmail's) and channels outside the configured guild."""
         if cid not in self._checked:
             ch = self.rest("GET", f"/channels/{cid}") or {}
             if ch.get("type") in DM_TYPES:
                 raise SansError("DM channel: Sans' DMs belong to modmail, not touched")
             if self.guild_id and str(ch.get("guild_id", "")) != self.guild_id:
-                raise SansError("channel is not in the PhoeCord guild")
+                raise SansError("channel is not in the configured guild")
             self._checked[cid] = ch
         return self._checked[cid]
 

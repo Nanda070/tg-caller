@@ -16,6 +16,8 @@ from collections import deque
 
 import aiohttp
 
+from tgcaller import lang
+
 from .config import TGCALL_SERVE_FILE, Settings, preview
 from .engine import Engine, Msg
 from .voice import split_project
@@ -68,7 +70,7 @@ class TelegramSide:
                 raise
             except Exception as e:  # noqa: BLE001
                 if not warned:
-                    log.info("telegram: tgcall-serve недоступен / not available (%s), жду", type(e).__name__)
+                    log.info("telegram: tgcall-serve not available (%s), waiting", type(e).__name__)
                     warned = True
             self.connected = False
             await asyncio.sleep(3)
@@ -125,7 +127,7 @@ class TelegramSide:
             if summary:
                 r, merged = await self.engine.hub.voice_relay(str(ev.get("call_id", "")) or "call", project, summary,
                                                               self.s.owner_id)
-                log.info("голосовая задача / voice task -> %s%s", r.id, " (добавлено к запросу)" if merged else "")
+                log.info("voice task -> %s%s", r.id, " (added to the request)" if merged else "")
 
     # ---------- Platform interface ----------
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:
@@ -168,7 +170,7 @@ class TelegramSide:
         return h[-(limit + 1):-1] if h else []  # the newest line is the message being answered
 
     def chat_label(self, chat_id: str) -> str:
-        return "Telegram, личка с Nanda (второй аккаунт)"
+        return lang.t("chat.label.telegram_second")
 
     def default_project(self, chat_id: str) -> str:
         return self.s.tg_project

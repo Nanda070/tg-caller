@@ -6,6 +6,8 @@ file is read, and only when its mtime changed.
 """
 from __future__ import annotations
 
+from tgcaller import lang
+
 import json
 import os
 import re
@@ -65,18 +67,18 @@ def read_info(path: str) -> SessionInfo:
 
 
 def describe(project: str, title: str, last_prompt: str, pr: str, working: bool, short_id: str = "") -> str:
-    """'сессия phoecord «Генерал чат» (сейчас занята: «пока не переключайся…», PR #1128)'"""
-    s = f"сессия {project}"
+    """'session my-app "General chat" (busy now: "don't switch yet...", PR #12)'"""
+    s = lang.t("session.name", project=project)
     if title:
-        s += f" «{title}»"
+        s += " " + lang.t("session.quote", text=title)
     elif short_id:
         s += f" {short_id}"
     bits = []
     if last_prompt:
         lp = last_prompt if len(last_prompt) <= 60 else last_prompt[:57].rstrip() + "…"
-        bits.append(("сейчас занята: " if working else "последнее: ") + f"«{lp}»")
+        bits.append(lang.t("session.busy_now" if working else "session.last") + lang.t("session.quote", text=lp))
     elif working:
-        bits.append("сейчас занята")
+        bits.append(lang.t("session.busy").strip())
     if pr:
         bits.append(f"PR {pr}")
     return s + (f" ({', '.join(bits)})" if bits else "")
