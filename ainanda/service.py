@@ -18,6 +18,7 @@ from .config import ROOT, RUN_DIR, Settings, load_settings, setup_logging
 from .engine import Engine, Platform
 from .hub import Hub, Relay
 from .knowledge import Knowledge
+from .skills import Skills
 
 log = logging.getLogger("ainanda")
 TASK_NAME = "ainanda-serve"
@@ -30,8 +31,9 @@ class Service:
         self.s = s
         self.k = knowledge or Knowledge(s)
         self.hub = hub or Hub(s, state_file=RUN_DIR / "ainanda-relays.json")
-        self.brain = brain or ChatBrain(s, self.k, budget=Budget(s.daily_call_cap))
         self.platforms = platforms
+        self.skills = Skills(s, self.hub, platforms)
+        self.brain = brain or ChatBrain(s, self.k, budget=Budget(s.daily_call_cap), skills=self.skills)
         self.engine = Engine(s, self.brain, self.hub, platforms)
         for p in platforms.values():
             p.engine = self.engine
@@ -47,16 +49,19 @@ class Service:
 
     def status(self) -> dict:
         tg = self.platforms.get("telegram")
-        return {"ok": True, "uptime_s": round(time.time() - self.started), "model": self.s.model,
+        return {"ok": True, "uptime_s": round(time.time() - self.started), "model": self.s.chat_model, "voice_model": self.s.voice_model,
                 "usage_today": self.brain.budget.data, "daily_call_cap": self.s.daily_call_cap,
                 "discord": "discord" in self.platforms, "telegram_connected": bool(getattr(tg, "connected", False)),
                 "sessions": self.hub.sessions(), "open_relays": len(self.hub.open_relays())}
 
     async def tick(self) -> None:
-        """Every few seconds: transcript activity, dead sessions (their relays re-routed)."""
+        """Every few seconds: transcript activity, dead sessions (their relays re-routed), follow-ups and the
+        periodic look at the dev chat."""
         self.hub.refresh_transcripts()
         for r in self.hub.reap():
             await self.hub.route(r)
+        await self.engine.relays_acked(self.hub.take_acked())
+        await self.engine.tick()
 
     async def ticker(self) -> None:
         while True:

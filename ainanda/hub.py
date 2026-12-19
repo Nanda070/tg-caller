@@ -113,6 +113,7 @@ class Hub:
         # callbacks set by the service: react on the origin message when queued / delivered
         self.on_status: Callable[[Relay], Awaitable[None]] | None = None
         self.on_no_coordinator: Callable[[str, Relay], Awaitable[None]] | None = None
+        self.newly_acked: list[Relay] = []
         self._load()
 
     # ---------- persistence (open relays survive a restart) ----------
@@ -365,9 +366,16 @@ class Hub:
         for rid in relay_ids:
             r = self.relays.get(rid)
             if r and (not coord_id or r.coord_id == coord_id):
+                if not r.acked:
+                    self.newly_acked.append(r)
                 r.acked = True
                 n += 1
         return n
+
+    def take_acked(self) -> list[Relay]:
+        """Relays acknowledged since the last call (the engine posts "taken" for the owner's)."""
+        out, self.newly_acked = self.newly_acked, []
+        return out
 
     def answered(self, relay_id: str, coord_id: str, final: bool = True, text: str = "") -> Relay:
         r = self.relays.get(relay_id)

@@ -185,7 +185,7 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
         ctx = {"system": [{"type": "text", "text": persona.system_text("voice", "K"), "cache_control": {"type": "ephemeral"}},
                           {"type": "text", "text": "Where it would go now:\n- my-site: session my-site \"site\""}],
                "projects": ["my-site", "my-app"], "default_project": "my-app",
-               "where": {"my-site": "session my-site \"site\""}}
+               "where": {"my-site": "session my-site \"site\""}, "model": "claude-haiku-5-5-test"}
         client = FakeStreamingClient(("Sending it to my-site, the site session.", [{"summary": "deploy the site", "project": "my-site"}]),
                                      ("Yep.", []))
         Brain = voice_brain_factory(self.cfg(), link=FakeLink(ctx), client=client)
@@ -200,6 +200,7 @@ class VoiceBrainAdapter(unittest.IsolatedAsyncioTestCase):
 
         await b.respond("deploy the site", on_sentence, on_task)
         kw = client.calls[0]
+        self.assertEqual(kw["model"], "claude-haiku-5-5-test")  # voice_model from ainanda.toml
         self.assertEqual(kw["system"], ctx["system"])
         self.assertEqual(kw["tools"][0]["input_schema"]["properties"]["project"]["enum"], ["my-site", "my-app"])
         self.assertEqual([x["name"] for x in kw["tools"]], ["dispatch_task", "hang_up"])  # hang_up kept
@@ -288,6 +289,8 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Where it would go now", ctx["system"][1]["text"])
             self.assertEqual(ctx["default_project"], "my-app")
             self.assertIn("no open session", ctx["where"]["my-app"])
+            self.assertEqual(ctx["model"], "claude-haiku-5-5")              # calls stay on the fast model
+            self.assertNotIn("read_channel", ctx["system"][0]["text"])     # chat-only tools are not in the voice prompt
             await link._session.close()
         finally:
             await runner.cleanup()

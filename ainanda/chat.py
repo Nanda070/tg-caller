@@ -1,11 +1,13 @@
-"""AI Nanda's own text replies (Discord, Telegram text): one Haiku call per addressed message burst.
+"""AI Nanda's own text replies (Discord, Telegram text): a short tool loop per addressed message burst.
 
-Stateless per call: the channel's recent history is the memory. The model answers small talk and what it
-knows by itself, reacts instead of "ok", and calls `relay_to_session` for anything that needs real work
-or information it does not have. Code-level guards run before and after the model:
+Stateless per turn: the channel's recent history is the memory. Within a turn the model may call read-only tools
+(skills.py: live sessions, real channel history, memory of people and decisions) up to `max_tool_steps` times, then
+must answer through `say` / `react` / `relay_to_session` / `stay_silent`. Free text outside `say` is not posted.
+Code-level guards run before and after the model:
 - ban / ToS / "how risky" questions never reach the model and get no answer (owner's rule 2026-12-18);
 - only the owner can create a task; anyone else's request is relayed as a question/info;
-- long dashes and signatures are removed from the text.
+- long dashes and signatures are removed from the text;
+- a direct mention / reply / DM always gets a real line (one retry when the model stays silent or repeats itself).
 """
 from __future__ import annotations
 
@@ -50,11 +52,15 @@ class Turn:
     chat_label: str                # "#general-dev-chat (dev server)" / "Telegram, DM with Nanda"
     default_project: str
     history: list[str]             # older lines, oldest first: "[12:03] alex: text"
-    new: list[tuple[str, str, str]]  # (author_name, author_id, text) addressed to the bot
+    new: list[tuple[str, str, str]]  # (author_name, author_id, text) addressed to the bot (sweep: the new lines)
     author_is_owner: bool
     author_is_bot: bool = False
     open_relays: list[str] = field(default_factory=list)
     state: str = ""                # persona.state_block: where a relay goes now + this chat's relays with status
+    direct: bool = True            # mention / reply to the bot / DM: must get a real answer
+    mode: str = "reply"            # reply | sweep (nobody asked: the bot's own look at the channel)
+    chat_id: str = ""
+    said: list[str] = field(default_factory=list)   # the bot's own last lines in this chat (no repeats)
 
 
 @dataclass
@@ -63,6 +69,8 @@ class Decision:
     react: str = ""
     relays: list[dict] = field(default_factory=list)  # {project, kind, summary}
     skipped: str = ""              # why the model was not called (ban, budget)
+    reply_to: str = ""             # message id the text answers (sweep: picked by the model)
+    tools_used: list[str] = field(default_factory=list)
 
 
 class Budget:
@@ -89,9 +97,12 @@ class Budget:
         self._roll()
         return self.data["calls"] < self.cap
 
-    def add(self, usage) -> None:
+    def add(self, usage, model: str = "") -> None:
         self._roll()
         self.data["calls"] += 1
+        if model:
+            per = self.data.setdefault("by_model", {})
+            per[model] = per.get(model, 0) + 1
         if usage is not None:
             self.data["input"] += getattr(usage, "input_tokens", 0) or 0
             self.data["output"] += getattr(usage, "output_tokens", 0) or 0
@@ -117,12 +128,38 @@ def make_client(env_file: str):
                           timeout=_httpx.Timeout(30.0, connect=5.0))
 
 
+TERMINAL = ("say", "relay_to_session", "react", "stay_silent")
+
+
+def model_params(model: str, effort: str = "low") -> dict:
+    """Request knobs per model family. Haiku: no thinking, forced tool call (fastest). Sonnet/Opus 5.5 and newer
+    reject forced tool_choice and disabled thinking: adaptive thinking at low effort, tool_choice auto, and the
+    server-side refusal fallback."""
+    if "haiku" in model:
+        return {"tool_choice": {"type": "any"}, "thinking": {"type": "disabled"},
+                "extra_body": {"output_config": {"effort": effort}}}
+    return {"tool_choice": {"type": "auto"},
+            "extra_body": {"output_config": {"effort": effort}, "fallbacks": "default"},
+            "extra_headers": {"anthropic-beta": "server-side-fallback-2026-07-01"}}
+
+
+def _after_fallback(content: list) -> list:
+    """A server-side fallback puts a `fallback` block after the refused model's blocks: keep only what follows."""
+    idx = [i for i, b in enumerate(content) if getattr(b, "type", "") == "fallback"]
+    return content[idx[-1]:] if idx else content
+
+
+def _norm(t: str) -> str:
+    return " ".join(re.sub(r"[^\w ]+", " ", (t or "").lower()).split())
+
+
 class ChatBrain:
-    def __init__(self, s: Settings, knowledge: Knowledge, client=None, budget: Budget | None = None):
+    def __init__(self, s: Settings, knowledge: Knowledge, client=None, budget: Budget | None = None, skills=None):
         self.s = s
         self.k = knowledge
         self._client = client
         self.budget = budget or Budget(s.daily_call_cap)
+        self.skills = skills  # skills.Skills or None (no read tools)
 
     @property
     def client(self):
@@ -132,12 +169,14 @@ class ChatBrain:
 
     def tools(self) -> list[dict]:
         projects = sorted(self.s.projects) or [self.s.default_project]
-        return [
+        tools = [
             {
                 "name": "say",
                 "description": lang.t("chat.tool_say"),
-                "input_schema": {"type": "object", "properties": {"text": {"type": "string"}},
-                                 "required": ["text"], "additionalProperties": False},
+                "input_schema": {"type": "object", "properties": {
+                    "text": {"type": "string"},
+                    "reply_to": {"type": "string", "description": lang.t("chat.tool_say_reply_to")}},
+                    "required": ["text"], "additionalProperties": False},
             },
             {
                 "name": "relay_to_session",
@@ -166,6 +205,10 @@ class ChatBrain:
                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             },
         ]
+        if self.skills is not None:
+            from .skills import tool_defs
+            tools += tool_defs()
+        return tools
 
     def system(self, dynamic: str) -> list[dict]:
         static = persona.system_text("chat", self.k.static_text())
@@ -182,80 +225,153 @@ class ChatBrain:
         elif t.open_relays:
             lines.append(lang.t("chat.render.open") + "\n" + "\n".join(t.open_relays))
         if t.history:
-            lines.append(lang.t("chat.render.history") + "\n" + "\n".join(t.history))
+            lines.append(lang.t("chat.render.history", n=len(t.history)) + "\n" + "\n".join(t.history)
+                         + "\n" + lang.t("chat.render.partial", n=len(t.history)))
+        if t.said:
+            lines.append(lang.t("chat.render.said") + "\n" + "\n".join(f"- {x}" for x in t.said[-3:]))
+        if t.mode == "sweep":
+            lines.append(lang.t("chat.render.sweep") + "\n" + "\n".join(x for _, _, x in t.new))
+            lines.append(lang.t("chat.render.sweep_answer"))
+            return "\n\n".join(lines)
         who = lang.t("chat.render.who_owner") if t.author_is_owner else lang.t("chat.render.who_bot" if t.author_is_bot else "chat.render.who_other")
-        lines.append(lang.t("chat.render.new", who=who) + "\n" + "\n".join(f"{n} ({i}): {x}" for n, i, x in t.new))
-        lines.append(lang.t("chat.render.answer"))
+        lines.append(lang.t("chat.render.new", who=who) + "\n" + "\n".join(
+            f"{n} ({i}): {x}" if x.strip() else f"{n} ({i}): {lang.t('chat.render.bare')}" for n, i, x in t.new))
+        lines.append(lang.t("chat.render.answer_direct" if t.direct else "chat.render.answer"))
         return "\n\n".join(lines)
+
+    async def _call(self, kwargs: dict, stats: dict):
+        try:
+            msg = await self.client.messages.create(**{**kwargs, "messages": list(kwargs["messages"])})
+        except Exception as e:  # noqa: BLE001
+            if type(e).__name__ in ("BadRequestError", "UnprocessableEntityError") and (
+                    "extra_body" in kwargs or "thinking" in kwargs or "extra_headers" in kwargs):
+                log.warning("chat: %s with model knobs, retrying plain: %s", type(e).__name__, str(e)[:200])
+                for k in ("thinking", "extra_body", "extra_headers"):
+                    kwargs.pop(k, None)
+                if kwargs.get("tool_choice", {}).get("type") == "any" and "haiku" not in kwargs["model"]:
+                    kwargs["tool_choice"] = {"type": "auto"}
+                msg = await self.client.messages.create(**{**kwargs, "messages": list(kwargs["messages"])})
+            else:
+                raise
+        u = getattr(msg, "usage", None)
+        self.budget.add(u, kwargs["model"])
+        stats["calls"] += 1
+        for k, a in (("in", "input_tokens"), ("cache_r", "cache_read_input_tokens"),
+                     ("cache_w", "cache_creation_input_tokens"), ("out", "output_tokens")):
+            stats[k] += (getattr(u, a, 0) or 0) if u is not None else 0
+        return msg
 
     async def respond(self, t: Turn) -> Decision:
         joined = " \n".join(x for _, _, x in t.new)
-        if is_ban_question(joined):
+        if is_ban_question(joined) and t.mode != "sweep":
             return Decision(skipped="ban")
         if not self.budget.allow():
             return Decision(skipped="budget")
-        kwargs = dict(model=self.s.model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text()),
-                      messages=[{"role": "user", "content": self.render(t)}], tools=self.tools(),
-                      tool_choice={"type": "any"},
-                      thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
-        try:
-            msg = await self.client.messages.create(**kwargs)
-        except Exception as e:  # noqa: BLE001
-            if type(e).__name__ in ("BadRequestError", "UnprocessableEntityError"):
-                kwargs.pop("thinking", None)
-                kwargs.pop("extra_body", None)
-                msg = await self.client.messages.create(**kwargs)
-            else:
-                raise
-        self.budget.add(getattr(msg, "usage", None))
+        model = self.s.chat_model
+        first = [{"type": "text", "text": self.render(t), "cache_control": {"type": "ephemeral"}}]
+        messages: list[dict] = [{"role": "user", "content": first}]
+        kwargs = dict(model=model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text()),
+                      messages=messages, tools=self.tools(), **model_params(model, self.s.chat_effort))
+        stats = {"calls": 0, "in": 0, "cache_r": 0, "cache_w": 0, "out": 0}
         d = Decision()
-        texts, free = [], []
-        for b in msg.content:
-            if b.type == "text" and b.text.strip():
-                free.append(b.text)
-            elif b.type == "tool_use" and b.name == "say":
-                txt = str((b.input or {}).get("text", "")).strip()
-                if txt:
-                    texts.append(txt)
-            elif b.type == "tool_use" and b.name == "relay_to_session":
-                inp = b.input or {}
-                kind = str(inp.get("kind", "question"))
-                if kind == "task" and not t.author_is_owner:
-                    kind = "question"  # tasks only from the owner, whatever the model thinks
-                proj = str(inp.get("project") or t.default_project)
-                if proj not in self.s.projects:
-                    proj = t.default_project
-                summary = str(inp.get("summary", "")).strip()
-                if summary:
-                    d.relays.append({"project": proj, "kind": kind, "summary": summary})
-            elif b.type == "tool_use" and b.name == "react":
-                d.react = str((b.input or {}).get("emoji", "")).strip()[:16]
-        if free and not any(b.type == "tool_use" for b in msg.content):
-            texts = free  # no tool call at all (tool_choice was refused): plain text is the reply
-        elif free:
-            log.info("haiku: free text dropped, only say is posted: %r", " ".join(free)[:160])
-        if getattr(msg, "stop_reason", None) == "max_tokens" and not d.relays:
-            log.warning("haiku: reply cut at max_tokens, not posted")
-            texts = []
-        d.text = humanize("\n".join(texts))
-        if t.new and not (d.text or d.react or d.relays) and t.source == "discord" and not t.author_is_bot:
+        steps, nudged = 0, False
+        t0 = time.time()
+        while True:
+            msg = await self._call(kwargs, stats)
+            content = _after_fallback(list(msg.content or []))
+            if getattr(msg, "stop_reason", None) == "refusal":
+                log.warning("chat: refusal (%s)", getattr(getattr(msg, "stop_details", None), "category", "?"))
+                break
+            texts, free, reads, uses = [], [], [], []
+            for b in content:
+                bt = getattr(b, "type", "")
+                if bt == "text" and b.text.strip():
+                    free.append(b.text)
+                elif bt == "tool_use":
+                    uses.append(b)
+                    inp = b.input or {}
+                    if b.name == "say":
+                        txt = str(inp.get("text", "")).strip()
+                        if txt:
+                            texts.append(txt)
+                            d.reply_to = str(inp.get("reply_to") or "").strip().lstrip("#") or d.reply_to
+                    elif b.name == "relay_to_session":
+                        kind = str(inp.get("kind", "question"))
+                        if kind == "task" and not t.author_is_owner:
+                            kind = "question"  # tasks only from the owner, whatever the model thinks
+                        if t.mode == "sweep" and kind == "task":
+                            kind = "question"  # nobody asked: never a task
+                        proj = str(inp.get("project") or t.default_project)
+                        if proj not in self.s.projects:
+                            proj = t.default_project
+                        summary = str(inp.get("summary", "")).strip()
+                        if summary:
+                            d.relays.append({"project": proj, "kind": kind, "summary": summary})
+                    elif b.name == "react":
+                        d.react = str(inp.get("emoji", "")).strip()[:16]
+                    elif b.name not in TERMINAL:
+                        reads.append(b)
+            if free and not uses:
+                texts = free  # no tool call at all: plain text is the reply
+            elif free:
+                log.info("chat: free text dropped, only say is posted: %r", " ".join(free)[:160])
+            if getattr(msg, "stop_reason", None) == "max_tokens" and not d.relays:
+                log.warning("chat: reply cut at max_tokens, not posted")
+                texts = []
+            answered = bool(texts or d.relays or d.react) or any(b.name == "stay_silent" for b in uses)
+            if texts:
+                d.text = humanize("\n".join(texts))
+            # read tools only: run them and go round again (bounded)
+            if reads and not (texts or d.relays) and steps < self.s.max_tool_steps and self.skills is not None:
+                steps += 1
+                results = []
+                for b in uses:
+                    if b.name in TERMINAL:
+                        out = lang.t("chat.tool_noted")
+                    else:
+                        d.tools_used.append(b.name)
+                        out = await self.skills.run(b.name, b.input or {}, source=t.source, chat_id=t.chat_id)
+                    results.append({"type": "tool_result", "tool_use_id": b.id, "content": out[:12000]})
+                if steps >= self.s.max_tool_steps:
+                    results.append({"type": "text", "text": lang.t("chat.last_step")})
+                messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
+                continue
+            # a direct question must get a real line, not silence / a bare reaction / a repeat
+            repeat = d.text and any(_norm(d.text) == _norm(x) for x in t.said[-3:])
+            bare = not any(x.strip() for _, _, x in t.new)
+            weak = (t.direct and t.mode == "reply" and not t.author_is_bot and not (d.text or d.relays)
+                    and (not d.react or bare))  # a reaction is a fine answer to "ok thanks", not to a question-less tag
+            if (weak or repeat) and not nudged and uses:
+                nudged = True
+                why = lang.t("chat.nudge_repeat" if repeat else "chat.nudge_direct")
+                log.info("chat: %s, asking once more", "repeat" if repeat else "silent on a direct message")
+                d.text, d.react, d.relays = "", "", []
+                results = [{"type": "tool_result", "tool_use_id": b.id, "content": why if b.name in TERMINAL
+                            else lang.t("chat.tool_skipped")} for b in uses]
+                messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
+                continue
+            if repeat:
+                d.text = ""
+            if not answered and reads:
+                log.info("chat: still reading after %d steps, no answer", steps)
+            break
+        if t.mode == "reply" and t.new and not (d.text or d.react or d.relays) and t.source == "discord" and not t.author_is_bot:
             d.react = "👀"  # addressed directly but nothing to say: still show it was seen
-        u = getattr(msg, "usage", None)
-        if u is not None:
-            log.info("haiku: in %s (cache %s) out %s", getattr(u, "input_tokens", "?"),
-                     getattr(u, "cache_read_input_tokens", "?"), getattr(u, "output_tokens", "?"))
+        log.info("chat turn (%s, %s): %d calls, %d tool steps %s, in %d (cache read %d, write %d) out %d, %.1fs",
+                 model, t.mode, stats["calls"], steps, d.tools_used or "", stats["in"], stats["cache_r"],
+                 stats["cache_w"], stats["out"], time.time() - t0)
         return d
 
     async def rewrite(self, text: str, context: str) -> str:
         """Optional: put a coordinator's answer into AI Nanda's voice (style='voice'). Facts unchanged."""
         if not self.budget.allow():
             return humanize(text)
-        msg = await self.client.messages.create(
-            model=self.s.model, max_tokens=max(self.s.max_tokens, 600),
+        kw = model_params(self.s.chat_model, self.s.chat_effort)
+        kw.pop("tool_choice", None)
+        msg = await self._call(dict(
+            model=self.s.chat_model, max_tokens=max(self.s.max_tokens, 1200),
             system=[{"type": "text", "text": rules(), "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content":
-                       lang.t("chat.rewrite", context=context, text=text)}],
-            thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
-        self.budget.add(getattr(msg, "usage", None))
-        out = "".join(b.text for b in msg.content if b.type == "text").strip()
+            messages=[{"role": "user", "content": lang.t("chat.rewrite", context=context, text=text)}], **kw),
+            {"calls": 0, "in": 0, "cache_r": 0, "cache_w": 0, "out": 0})
+        out = "".join(b.text for b in _after_fallback(list(msg.content)) if getattr(b, "type", "") == "text").strip()
         return humanize(out or text)

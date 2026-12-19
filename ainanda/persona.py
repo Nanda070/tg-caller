@@ -23,7 +23,9 @@ from . import lang_defaults  # noqa: F401  (registers the English defaults)
 def system_text(layer: str, knowledge_static: str, gender: str = "male") -> str:
     style = lang.t("persona.voice_style" if layer == "voice" else "persona.chat_style")
     core = lang.t("persona.core", gender=lang.t("persona.gender." + (gender if gender in ("male", "female") else "male")))
-    return f"{core}\n\n{lang.t('persona.relay')}\n\n{style}\n\n{lang.t('persona.knowledge_header')}\n{knowledge_static}"
+    skills = "" if layer == "voice" else "\n\n" + lang.t("persona.chat_skills")
+    return (f"{core}\n\n{lang.t('persona.relay')}\n\n{style}{skills}\n\n"
+            f"{lang.t('persona.knowledge_header')}\n{knowledge_static}")
 
 
 def state_block(hub: "Hub | None", projects: list[str], *, source: str = "", chat_id: str = "",

@@ -1,7 +1,13 @@
-"""Conversation engine shared by Discord and Telegram text: debounce, guards, one Haiku call, relays, answers.
+"""Conversation engine shared by Discord and Telegram text: debounce, guards, the chat brain, relays, answers.
 
 Platforms (discord_side.py, telegram_side.py, fakes in tests) implement the small `Platform` interface.
 Messages reaching `incoming()` already passed the platform's gate (who may talk, mention rules).
+
+Besides answering, `tick(now)` (called by the service every few seconds) does two things on its own:
+- follow-up on the owner's relays: "taken" when the session acknowledges (relays_acked), and one honest status
+  line when a relay sits without answer for `nudge_after_s` (at most `max_nudges` times, never more often);
+- every `sweep_interval_s` it reads `sweep_channels` (new messages since its last look) and lets the brain decide
+  whether to chime in (usually it stays silent).
 """
 from __future__ import annotations
 
@@ -10,8 +16,8 @@ import contextlib
 import logging
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Callable, Protocol
 
 from . import persona
 from .chat import ChatBrain, Decision, Turn, humanize, is_ban_question
@@ -49,11 +55,28 @@ class Msg:
     author_is_bot: bool = False
     reply_to: str = ""          # id of the message this one replies to
     attachments: int = 0
+    direct: bool = True         # mention / reply to the bot / DM (False: channel without requireMention)
+
+
+@dataclass
+class Track:
+    """Follow-up state of one owner relay."""
+    relay_id: str
+    last: float                 # last thing the owner heard about it (relay, taken, progress, nudge)
+    taken: bool = False
+    nudges: int = 0
 
 
 class Engine:
-    def __init__(self, s: Settings, brain: ChatBrain, hub: Hub, platforms: dict[str, Platform]):
+    def __init__(self, s: Settings, brain: ChatBrain, hub: Hub, platforms: dict[str, Platform],
+                 clock: Callable[[], float] = time.time):
         self.s = s
+        self.now = clock
+        self.tracks: dict[str, Track] = {}
+        self._said: dict[str, deque] = defaultdict(lambda: deque(maxlen=6))
+        self._handled: deque = deque(maxlen=500)
+        self._seen: dict[str, str] = {}            # sweep: last message id looked at per channel
+        self._swept_at: dict[str, float] = {}
         self.brain = brain
         self.hub = hub
         self.platforms = platforms
@@ -122,7 +145,10 @@ class Engine:
                              for m in batch],
                         author_is_owner=is_owner, author_is_bot=last.author_is_bot, open_relays=opened,
                         state=persona.state_block(self.hub, sorted(self.s.projects), source=last.platform,
-                                                  chat_id=last.chat_id))
+                                                  chat_id=last.chat_id),
+                        direct=any(m.direct for m in batch), chat_id=last.chat_id,
+                        said=list(self._said[last.chat_id]))
+            self._handled.extend(m.message_id for m in batch)
             t0 = time.time()
             typing = p.typing(last.chat_id) if self.s.typing else contextlib.nullcontext()
             async with typing:
@@ -139,6 +165,7 @@ class Engine:
             sent: list[str] = []
             if d.text:
                 sent = await p.send(last.chat_id, d.text, reply_to=last.message_id if len(batch) > 1 or last.reply_to else None)
+                self._said[last.chat_id].append(d.text)
                 if last.author_is_bot:
                     self._bot_replies[last.chat_id].append(time.time())
             if d.react:
@@ -151,6 +178,8 @@ class Engine:
                                        channel_name=p.chat_label(last.chat_id))
                 for mid in [m.message_id for m in batch] + sent:
                     self.msg_relay[(last.platform, mid)] = r.id
+                if is_owner:
+                    self.tracks[r.id] = Track(r.id, self.now())
                 await self.hub.route(r)
                 if not d.text and not d.react:
                     await _quiet(p.react(last.chat_id, last.message_id, "👀"))
@@ -196,7 +225,101 @@ class Engine:
         ids = await p.send(r.chat_id, text, reply_to=r.message_id, files=files)
         for mid in ids:
             self.msg_relay[(r.source, mid)] = r.id
+        self._said[r.chat_id].append(text)
+        tr = self.tracks.get(r.id)
+        if tr:
+            tr.last, tr.taken = self.now(), True
         return ids
+
+    # ---------- follow-up on the owner's relays ----------
+    async def relays_acked(self, relays: list[Relay]) -> None:
+        """The session confirmed it got the request: tell the owner once, with which session took it."""
+        for r in relays:
+            tr = self.tracks.get(r.id)
+            if not tr or tr.taken or r.answers or r.status != "assigned":
+                continue
+            tr.taken, tr.last = True, self.now()
+            c = self.hub.coords.get(r.coord_id)
+            who = (lang.t("session.name", project=r.project)
+                   + (" " + lang.t("session.quote", text=c.title) if c and c.title else ""))
+            await self._post_about(r, lang.t("chat.follow.taken", session=who, project=r.project))
+
+    async def followup_tick(self) -> None:
+        now = self.now()
+        for rid, tr in list(self.tracks.items()):
+            r = self.hub.relays.get(rid)
+            if r is None or r.status not in ("queued", "assigned"):
+                del self.tracks[rid]
+                continue
+            if now - tr.last < self.s.nudge_after_s or tr.nudges >= self.s.max_nudges:
+                continue
+            tr.nudges += 1
+            tr.last = now
+            mins = max(1, round((now - r.created) / 60))
+            await self._post_about(r, lang.t("chat.follow.nudge", id=r.id, mins=mins, state=self.hub.relay_state(r)))
+
+    async def _post_about(self, r: Relay, text: str) -> None:
+        p = self.platforms.get(r.source)
+        if p is None or r.source not in ("discord", "telegram"):
+            return
+        try:
+            ids = await p.send(r.chat_id, humanize(text), reply_to=r.message_id if r.source == "discord" else None)
+        except Exception as e:  # noqa: BLE001
+            log.warning("follow-up post failed: %s", type(e).__name__)
+            return
+        for mid in ids:
+            self.msg_relay[(r.source, mid)] = r.id
+        self._said[r.chat_id].append(text)
+
+    # ---------- the bot's own look at the chat ----------
+    async def sweep_tick(self) -> None:
+        if self.s.sweep_interval_s <= 0 or "discord" not in self.platforms:
+            return
+        now = self.now()
+        for ch in self.s.sweep_channels or ([self.s.gate_channel] if self.s.gate_channel else []):
+            if now - self._swept_at.get(ch, -1e18) < self.s.sweep_interval_s:
+                continue
+            self._swept_at[ch] = now
+            try:
+                await self.sweep(ch)
+            except Exception as e:  # noqa: BLE001
+                log.warning("sweep of %s failed: %s: %s", ch, type(e).__name__, e)
+
+    async def sweep(self, chat_id: str) -> Decision | None:
+        p = self.platforms["discord"]
+        if not hasattr(p, "since"):
+            return None
+        marker = self._seen.get(chat_id)
+        items = await p.since(chat_id, marker)
+        if items:
+            self._seen[chat_id] = items[-1]["id"]
+        if marker is None:
+            return None  # first look after a start: only remember where we are
+        bot = self.s.bot_id
+        new = [i for i in items if i["author_id"] != bot and i["id"] not in self._handled
+               and not is_ban_question(i["line"])]
+        if not new or not self.brain.budget.allow():
+            return None
+        async with self._locks[chat_id]:
+            hist = await p.history(chat_id, self.s.history_messages, before=new[0]["id"])
+            turn = Turn(source="discord", chat_label=p.chat_label(chat_id), default_project=p.default_project(chat_id),
+                        history=hist, new=[("", "", i["line"]) for i in new], author_is_owner=False,
+                        state=persona.state_block(self.hub, sorted(self.s.projects), source="discord", chat_id=chat_id),
+                        direct=False, mode="sweep", chat_id=chat_id, said=list(self._said[chat_id]))
+            d = await self.brain.respond(turn)
+            ids = {i["id"] for i in new}
+            target = d.reply_to if d.reply_to in ids else ""
+            if d.text:
+                await p.send(chat_id, d.text, reply_to=target or None)
+                self._said[chat_id].append(d.text)
+            if d.react:
+                await _quiet(p.react(chat_id, target or new[-1]["id"], d.react))
+            log.info("sweep %s: %d new, %s", chat_id, len(new), "spoke" if d.text else ("reacted" if d.react else "silent"))
+            return d
+
+    async def tick(self) -> None:
+        await self.followup_tick()
+        await self.sweep_tick()
 
 
 async def _quiet(coro) -> None:

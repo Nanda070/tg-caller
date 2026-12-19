@@ -303,9 +303,12 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.disc.sent, [(GEN, "fine - cutting the release", None)])
         self.assertEqual(self.hub.relays, {})
         kw = self.ai.calls[0]
-        self.assertEqual(kw["model"], "claude-haiku-5-5")
+        self.assertEqual(kw["model"], "claude-sonnet-5-5")
+        self.assertEqual(kw["tool_choice"], {"type": "auto"})          # Sonnet 5.5 rejects forced tool use
+        self.assertNotIn("thinking", kw)                                # adaptive (default) ...
+        self.assertEqual(kw["extra_body"]["output_config"], {"effort": "low"})  # ... at low effort
         self.assertEqual(kw["system"][0]["cache_control"], {"type": "ephemeral"})
-        self.assertIn("alex", kw["messages"][0]["content"])
+        self.assertIn("alex", kw["messages"][0]["content"][0]["text"])
 
     async def test_free_text_dropped_when_say_used(self):
         e = self.engine([("text", "thinking out loud"), ("say", "the real answer")])
@@ -315,11 +318,19 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stay_silent_posts_no_text_only_seen(self):
         e = self.engine([("text", "should not appear"), ("silent", None)])
-        await e.incoming(self.msg("talking to someone else"))
+        await e.incoming(self.msg("talking to someone else", direct=False))  # channel without requireMention
         await self.settle()
         self.assertEqual(self.disc.sent, [])
-        self.assertEqual(self.disc.reacts, [("m1", "👀")])  # addressed: seen, no text
-        self.assertEqual(self.ai.calls[0]["tool_choice"], {"type": "any"})
+        self.assertEqual(self.disc.reacts, [("m1", "👀")])  # delivered to it: seen, no text
+        self.assertEqual(len(self.ai.calls), 1)
+
+    async def test_haiku_still_forces_a_tool_call(self):
+        self.s.chat_model = "claude-haiku-5-5"
+        e = self.engine([("say", "yo")])
+        await e.incoming(self.msg("hey"))
+        await self.settle()
+        kw = self.ai.calls[0]
+        self.assertEqual((kw["tool_choice"], kw["thinking"]), ({"type": "any"}, {"type": "disabled"}))
 
     async def test_burst_is_debounced_into_one_call(self):
         e = self.engine([("say", "yep")])
@@ -327,7 +338,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await e.incoming(self.msg("who is doing P.2?", mid="m2"))
         await self.settle()
         self.assertEqual(len(self.ai.calls), 1)
-        self.assertIn("who is doing P.2", self.ai.calls[0]["messages"][0]["content"])
+        self.assertIn("who is doing P.2", self.ai.calls[0]["messages"][0]["content"][0]["text"])
 
     async def test_ban_question_no_model_no_answer_owner_told(self):
         e = self.engine()

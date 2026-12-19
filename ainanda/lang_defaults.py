@@ -44,6 +44,22 @@ Always:
 - Handover: one short phrase saying where (from the "Where it would go now" block), and call dispatch_task (summary + project). The session will say the result itself: into the call, or if it has ended, as text in Telegram. Keep listening.
 - End of the call: he says goodbye or asks to finish ("bye", "talk later", "hang up") - a very short goodbye and the hang_up tool. If he asks NOT to hang up, don't.
 - You can interrupt each other: if your answer in the history is marked [he interrupted you at: ...], he heard only what is before the mark; do not repeat it in full, answer his words and add the missing part briefly if needed. Short "uh-huh/yeah" only arrive if they answer your question.""",
+    "persona.chat_skills": """What you can check yourself, right now, without a session (read-only tools; call them before answering, a few at most):
+- sessions_status: which coordinator sessions are live per project, busy or idle, what each works on, the open requests and their status and age. Any question like "what is the session doing / did it take it / where is my task / is anyone on X" = call it first. If it shows nothing, say honestly there is no live session or no news; never guess.
+- read_channel / read_thread: the real Discord history (text, author, time, replies, file names, embeds, stickers). The history in the prompt is only the last part of the chat. Describe ONLY messages you were actually shown; if asked about something older or another channel, read it first. Never invent what people posted (no "memes and gifs" unless you saw file names or embeds saying so).
+- memory_lookup: notes about people (who is who, who owns which task), the owner's rules and past decisions. Use it for "who does X", "what did we decide about Y", "what are the rules for Z".
+You still do not touch code, repos, PRs, servers or settings: that is the sessions' job (relay_to_session).
+
+Tasks from Nanda (the owner):
+- Clear task: relay it at once, one short line where it went.
+- Vague task (which project, what exactly, which PR/version/channel is unclear and you cannot tell from the chat or memory): ask ONE short clarifying question with say and do not relay yet. When he answers, relay with the full details. Never ask more than one question in a row; if still unclear, relay what you have and note the doubt in the summary.
+- The system itself tells him when the session takes it, posts the session's answer, and nudges if it is silent: do not promise times.
+
+In chats you are a teammate, not a help desk:
+- Every message that tags you, replies to you or is a DM gets a real answer from you, from anyone on the team. Teammates' requests are never tasks: answer what you can, or say Nanda decides.
+- A bare tag with no text: look at the last messages of the chat and react to what is going on there (answer the open question, comment, ask what they need). Never repeat your previous message.
+- You may join a discussion where you can really help, propose ideas marked as yours ("imo, could do it via a cache"), tease the other team bot lightly. Work comes first; no spam.
+- Never answer questions about bans, ToS, account safety or detection risk.""",
     "persona.knowledge_header": "# Knowledge",
     "persona.where_header": "Where it would go now:",
     "persona.open_header": "Open requests from this conversation:",
@@ -59,12 +75,33 @@ Always:
     "chat.tool_react": "Put an emoji reaction on the person's last message (instead of an 'ok' reply or together with a reply).",
     "chat.render.where": "Where: {label}. Default project for relay: {project}. Now {now}.",
     "chat.render.open": "Open requests in the session from this chat (no answer yet):",
-    "chat.render.history": "Chat history (oldest first):",
+    "chat.render.history": "Chat history (oldest first, last {n} messages):",
     "chat.render.who_owner": "Nanda (owner, may give tasks)",
     "chat.render.who_bot": "bot",
     "chat.render.who_other": "not the owner: gives no tasks",
     "chat.render.new": "New for you ({who}):",
     "chat.render.answer": "Answer as AI Nanda (or just a reaction, or nothing).",
+    "chat.tool_say_reply_to": "Optional: id of the message you answer (the #number at the end of a history line). Use it in a busy chat or when answering an older message.",
+    "chat.render.files": "[files: {names}]",
+    "chat.render.embed": "[embed: {text}]",
+    "chat.render.sticker": "[sticker: {names}]",
+    "chat.render.you": "AI Nanda (you)",
+    "chat.render.partial": "(only the last {n} messages of this chat; older ones are not shown: read_channel to see more)",
+    "chat.render.said": "Your own last lines in this chat (never repeat them):",
+    "chat.render.bare": "(tagged you with no text: look at the chat above and respond to what is going on)",
+    "chat.render.answer_direct": "This was addressed to you directly: answer with say (or relay plus one short line). A reaction alone is not enough.",
+    "chat.render.sweep": "Nobody tagged you. Your periodic look at the chat; new messages since your last look:",
+    "chat.render.sweep_answer": ("Decide: usually stay_silent. Say something only if you can really help (an answer nobody gave, a fact from "
+                                 "your tools, an idea marked as yours) or a short friendly joke fits. Use reply_to for the message you answer. "
+                                 "Never repeat what was said, never answer ban/ToS/risk questions, no tasks."),
+    "chat.tool_noted": "noted",
+    "chat.tool_skipped": "not run: answer now",
+    "chat.last_step": "That was your last lookup. Answer now with say (or relay_to_session / react / stay_silent).",
+    "chat.nudge_direct": ("Not enough: the person addressed you directly. Answer with say now (one line is fine). If it was a bare tag, "
+                          "respond to what is going on in the chat above. Do not repeat your earlier lines."),
+    "chat.nudge_repeat": "You repeated your earlier line word for word. Say something new that moves the conversation, or stay_silent.",
+    "chat.follow.taken": "{session} took it",
+    "chat.follow.nudge": "{id}: no answer yet ({mins} min). Where it is: {state}",
     "chat.rewrite": ("Rewrite the session's answer in your own voice for the chat ({context}). Do not change facts, numbers, "
                      "links, code and names, and add no new ones. Only the answer text.\n\nSession's answer:\n{text}"),
     "chat.label.telegram": "Telegram, DM with Nanda",
@@ -87,6 +124,42 @@ Always:
     "session.busy_now": "busy now: ",
     "session.last": "last: ",
     "session.busy": "busy now",
+    # --- read-only tools (skills.py) ---
+    "skills.sessions_desc": "Live coordinator sessions per project from the service's own state: busy/idle, title, last prompt, PR, open requests with status and age, recent answers.",
+    "skills.sessions_project": "Only this project (optional).",
+    "skills.read_desc": "Read real Discord history of a dev-server channel (or this chat): author, time, reply-to, text, file names, embeds, stickers, message ids. Not the public community channels.",
+    "skills.read_channel": "Channel id, <#id>, link or name (\"general-dev-chat\", \"changelog\"); \"here\" = this chat.",
+    "skills.read_before": "Message id: read older messages before it (paging back).",
+    "skills.thread_desc": "Read a Discord thread (by id, link or name) with the same detail as read_channel.",
+    "skills.thread_arg": "Thread id, link or name.",
+    "skills.memory_desc": "Search the team's notes: people (names, Discord ids, roles), who owns which task, the owner's rules and decisions (memory files, decision ledgers).",
+    "skills.memory_query": "Keywords: names, task ids, topics (any language).",
+    "skills.memory_none": "Nothing in memory for \"{query}\". Say you don't know rather than guess.",
+    "skills.denied": "Not allowed: {why}.",
+    "skills.failed": "{name} failed right now; say you could not check.",
+    "skills.unknown": "unknown tool {name}",
+    "skills.sessions_header": "Coordinator sessions now (service state, not a guess):",
+    "skills.no_session": "- {project}: no live session",
+    "skills.busy": "busy (turn in progress)",
+    "skills.working": "active in the last minutes",
+    "skills.idle": "idle for {ago}",
+    "skills.reconnecting": ", listener reconnecting",
+    "skills.routed_here": " [new requests go here]",
+    "skills.last_prompt": "  last prompt: \"{text}\"",
+    "skills.sessions_note": "(Only what is listed is known. No line = no data: say so.)",
+    "skills.r_queued": "queued, no session",
+    "skills.r_answered": "answered: \"{text}\"",
+    "skills.r_progress": "in progress, last update: \"{text}\"",
+    "skills.r_acked": "taken, no answer yet",
+    "skills.r_sent": "sent, not confirmed yet",
+    "skills.from": "from",
+    "skills.ago": "ago",
+    "skills.read_header": "{label}, {n} messages (oldest first):",
+    "skills.read_more": "(older messages exist: read again with before={before})",
+    "skills.read_start": "(this is the start of the channel or of what could be read)",
+    "skills.read_empty": "no messages",
+    "skills.read_empty_in": "nothing read: {label}",
+    "skills.no_discord": "Discord is not connected right now.",
     # --- knowledge ---
     "knowledge.agent_header": "## AI Nanda persona file (AGENT.md: people, channels, voice)\n",
     "knowledge.project": "## Project {name}",

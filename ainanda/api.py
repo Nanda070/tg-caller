@@ -102,7 +102,9 @@ def make_app(svc: "Service", token: str) -> web.Application:
         ids = d.get("relay_ids") or []
         if not isinstance(ids, list):
             raise ValueError("'relay_ids' (list) required")
-        return web.json_response({"ok": True, "acked": hub.ack([str(i) for i in ids], str(d.get("coord_id", "")))})
+        n = hub.ack([str(i) for i in ids], str(d.get("coord_id", "")))
+        await svc.engine.relays_acked(hub.take_acked())
+        return web.json_response({"ok": True, "acked": n})
 
     async def h_reply(request):
         d = await body(request)
@@ -159,7 +161,8 @@ def make_app(svc: "Service", token: str) -> web.Application:
         from . import persona
         gender = request.query.get("gender", "male")
         return web.json_response({"system": persona.system_text("voice", svc.k.static_text(), gender),
-                                  "projects": sorted(svc.s.projects), "default_project": svc.s.tg_project})
+                                  "projects": sorted(svc.s.projects), "default_project": svc.s.tg_project,
+                                  "model": svc.s.voice_model})
 
     async def h_voice_state(request):
         """Per turn: where a relay would go now + this call's relays and their status."""

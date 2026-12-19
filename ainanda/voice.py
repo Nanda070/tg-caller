@@ -98,7 +98,7 @@ class AinandaLink:
         system = [{"type": "text", "text": self._static["system"], "cache_control": {"type": "ephemeral"}}]
         if state.get("state"):
             system.append({"type": "text", "text": state["state"]})
-        return {"system": system, "projects": self._static.get("projects", []),
+        return {"system": system, "projects": self._static.get("projects", []), "model": self._static.get("model", ""),
                 "default_project": self._static.get("default_project", ""), "where": state.get("where", {})}
 
 
@@ -139,6 +139,8 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
                 self._ctx = await link.context(gender)
             except Exception:  # noqa: BLE001
                 self._ctx = None
+            if self._ctx and self._ctx.get("model"):
+                self.model = self._ctx["model"]  # ainanda.toml voice_model (calls stay on the fast model)
 
         def turn_system(self):
             return self._ctx["system"] if self._ctx else super().turn_system()

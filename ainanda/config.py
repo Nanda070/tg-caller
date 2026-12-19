@@ -36,8 +36,16 @@ class Project:
 
 @dataclass
 class Settings:
-    model: str = "claude-haiku-5-5"
-    max_tokens: int = 1024
+    chat_model: str = "claude-sonnet-5-5"   # Discord / Telegram text brain
+    voice_model: str = "claude-haiku-5-5"   # phone calls (speed first); served to tgcall-serve via /voice/static
+    chat_effort: str = "low"                # output_config.effort for the chat brain (low = fastest)
+    max_tokens: int = 2048                  # per model call; Sonnet's thinking counts toward it
+    max_tool_steps: int = 3                 # read-tool rounds (sessions, history, memory) per turn before it must answer
+    memory_paths: list = field(default_factory=list)   # files, dirs or globs of *.md the bot may search (memory_lookup)
+    sweep_interval_s: float = 900           # read sweep_channels on its own this often (0 = off)
+    sweep_channels: list = field(default_factory=list)  # default: [gate_channel]
+    nudge_after_s: float = 600              # owner's relay silent this long -> one honest status line
+    max_nudges: int = 3
     history_messages: int = 30
     debounce_s: float = 2.0
     daily_call_cap: int = 600
@@ -62,6 +70,10 @@ class Settings:
     tg_enabled: bool = True
     tg_route_voice_tasks: bool = True
     tg_project: str = ""
+
+    @property
+    def model(self) -> str:  # old name, still read by status() and older callers
+        return self.chat_model
 
     def guess_project(self, text: str, default: str = "") -> str:
         """Project named in a task text (name or alias, case-insensitive); default if none or ambiguous."""
@@ -102,10 +114,15 @@ def load_settings(path: Path | None = None) -> Settings:
         from tgcaller import lang
         lang.configure(str(a["lang_pack"]))
     s = Settings()
-    for k in ("model", "max_tokens", "history_messages", "debounce_s", "daily_call_cap", "typing", "owner_id", "bot_id",
+    if "model" in a and "chat_model" not in a:
+        s.chat_model = str(a["model"])  # old key
+    for k in ("chat_model", "voice_model", "chat_effort", "max_tool_steps", "sweep_interval_s", "nudge_after_s",
+              "max_nudges", "max_tokens", "history_messages", "debounce_s", "daily_call_cap", "typing", "owner_id", "bot_id",
               "gate_channel", "default_project", "anthropic_env", "discord_env", "access_file", "agent_md"):
         if k in a:
             setattr(s, k, type(getattr(s, k))(a[k]))
+    s.memory_paths = [str(x) for x in a.get("memory_paths", [])]
+    s.sweep_channels = [str(x) for x in a.get("sweep_channels", [])]
     s.projects = {n: Project(n, **{k: str(v) for k, v in d.items() if k in ("path", "repo", "about")},
                              aliases=[str(x).lower() for x in d.get("aliases", [])])
                   for n, d in a.get("projects", {}).items()}

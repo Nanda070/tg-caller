@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from collections import deque
 from pathlib import Path
@@ -20,12 +21,48 @@ from tgcaller import lang
 
 from .config import Settings, preview, secret
 from .engine import Engine, Msg
-from .gate import Gate, Incoming
+from .gate import Gate, Incoming, load_access
 
 log = logging.getLogger("ainanda")
 
 VIEW_TTL_S = 600
 MAX_LEN = 2000
+
+
+def render_extras(m) -> str:
+    """Attachments (file names), embeds (titles), stickers: what a person sees besides the text."""
+    bits = []
+    files = [getattr(a, "filename", "") or "file" for a in (getattr(m, "attachments", None) or [])]
+    if files:
+        bits.append(lang.t("chat.render.files", names=", ".join(files[:6]) + (" …" if len(files) > 6 else "")))
+    for e in (getattr(m, "embeds", None) or [])[:3]:
+        t = " ".join(str(getattr(e, "title", "") or getattr(e, "description", "") or getattr(e, "url", "") or "").split())
+        kind = getattr(e, "type", "") or ""
+        if t or kind:
+            bits.append(lang.t("chat.render.embed", text=(t[:100] or kind)))
+    st = [getattr(x, "name", "") for x in (getattr(m, "stickers", None) or [])]
+    if st:
+        bits.append(lang.t("chat.render.sticker", names=", ".join(st)))
+    return (" " + " ".join(bits)) if bits else ""
+
+
+def render(m, bot_id: int = 0) -> str:
+    """One history line: '[19.12 17:46] ken (id) ↪ AI Nanda: text [files: a.png] [embed: ...] #msgid'."""
+    when = m.created_at.astimezone().strftime("%d.%m %H:%M")
+    a = m.author
+    who = lang.t("chat.render.you") if bot_id and a.id == bot_id else f"{a.display_name} ({a.id}{', bot' if a.bot else ''})"
+    ref = getattr(m, "reference", None)
+    to = ""
+    if ref is not None and getattr(ref, "message_id", None):
+        res = getattr(ref, "resolved", None)
+        name = getattr(getattr(res, "author", None), "display_name", "") if res is not None else ""
+        if res is not None and bot_id and getattr(getattr(res, "author", None), "id", 0) == bot_id:
+            name = "AI Nanda"
+        to = f" ↪ {name or '#' + str(ref.message_id)}"
+    t = " ".join((m.content or "").split())
+    if len(t) > 500:
+        t = t[:500] + "…"
+    return f"[{when}] {who}{to}: {t}{render_extras(m)} #{m.id}"
 
 
 def chunk(text: str, limit: int = MAX_LEN) -> list[str]:
@@ -135,10 +172,10 @@ class DiscordSide:
 
     # ---------- inbound ----------
     def _line(self, m: discord.Message) -> str:
-        t = " ".join((m.content or "").split())[:300]
-        if m.attachments:
-            t += lang.t("chat.attach", n=len(m.attachments))
-        return f"[{m.created_at.astimezone().strftime('%H:%M')}] {m.author.display_name}: {t}"
+        return render(m, self.client.user.id if self.client.user else 0)
+
+    def _entry(self, m: discord.Message) -> tuple:
+        return (m.id, str(m.author.id), bool(m.author.bot), self._line(m))
 
     async def _on_message(self, m: discord.Message) -> None:
         ch = m.channel
@@ -148,7 +185,7 @@ class DiscordSide:
         if (parent or cid) in self.s.public_channels:
             return
         if cid in self._hist:
-            self._hist[cid].append((m.id, self._line(m)))
+            self._hist[cid].append(self._entry(m))
         if m.author.id == self.client.user.id:
             return
         bot_id = self.client.user.id
@@ -171,9 +208,11 @@ class DiscordSide:
             return
         text = (m.content or "").replace(f"<@{bot_id}>", "").replace(f"<@!{bot_id}>", "").strip()
         log.info("discord <- %s in %s: %r", m.author.display_name, cid, preview(text))
-        await self.engine.incoming(Msg("discord", cid, str(m.id), str(m.author.id), m.author.display_name, text,
+        extra = render_extras(m)
+        await self.engine.incoming(Msg("discord", cid, str(m.id), str(m.author.id), m.author.display_name,
+                                       (text + extra).strip() if extra else text,
                                        author_is_bot=m.author.bot, reply_to=str(ref.message_id) if ref and ref.message_id else "",
-                                       attachments=len(m.attachments)))
+                                       direct=is_dm or inc.mentions_bot or reply_to_bot))
 
     # ---------- Platform interface ----------
     async def _channel(self, chat_id: str):
@@ -230,8 +269,71 @@ class DiscordSide:
             out.append({"id": str(m.id), "author": m.author.display_name, "author_id": str(m.author.id),
                         "ts": m.created_at.isoformat(), "text": m.content,
                         "attachments": [a.url for a in m.attachments],
+                        "embeds": [e.title or e.description or e.url or "" for e in m.embeds],
+                        "stickers": [st.name for st in getattr(m, "stickers", [])],
                         "reply_to": str(m.reference.message_id) if m.reference and m.reference.message_id else None})
         return list(reversed(out))
+
+    # ---------- reading for the brain (read_channel / read_thread) ----------
+    def _readable(self, ch, current: str) -> bool:
+        cid = str(getattr(ch, "id", ""))
+        parent = str(getattr(ch, "parent_id", "") or "")
+        if cid in self.s.public_channels or parent in self.s.public_channels:
+            raise PermissionError("public community channel (Sans' area)")
+        if cid == current:
+            return True
+        if isinstance(ch, discord.DMChannel) or getattr(ch, "guild", None) is None:
+            raise PermissionError("someone else's DMs")
+        groups = (load_access(self.s.access_file).get("groups") or {})
+        return str(ch.guild.id) == self.dev_guild_id() or cid in groups or parent in groups
+
+    async def _resolve(self, ref: str, thread: bool):
+        """A channel/thread by id, <#id>, link or name (dev server first)."""
+        r = (ref or "").strip()
+        m = re.search(r"(\d{15,22})\D*$", r)
+        if m:
+            return await self._channel(m.group(1))
+        name = r.lstrip("#").strip().lower().replace(" ", "-")
+        guilds = [g for g in self.client.guilds if str(g.id) == self.dev_guild_id()] + \
+                 [g for g in self.client.guilds if str(g.id) != self.dev_guild_id()]
+        for g in guilds:
+            pool = list(g.threads) if thread else list(g.text_channels) + list(g.threads)
+            if thread and not any(t.name.lower().replace(" ", "-") == name for t in pool):
+                try:
+                    pool += await g.active_threads()
+                except discord.HTTPException:
+                    pass
+            for c in pool:
+                if c.name.lower().replace(" ", "-") == name:
+                    return c
+            for c in pool:
+                if name and name in c.name.lower().replace(" ", "-"):
+                    return c
+        raise LookupError(f"no channel or thread named {ref!r}")
+
+    async def read(self, ref: str, limit: int, before: str | None, thread: bool = False,
+                   current: str = "") -> tuple[list[str], str, str]:
+        """(lines oldest first, label, id to pass as `before` for older messages or '')."""
+        try:
+            ch = await self._resolve(ref, thread)
+        except LookupError as e:
+            return [], str(e), ""
+        if not self._readable(ch, current):
+            raise PermissionError("not a dev-server channel")
+        kw = {"limit": limit + 1}
+        if before and before.isdigit():
+            kw["before"] = discord.Object(id=int(before))
+        msgs = [m async for m in ch.history(**kw)]
+        more = str(msgs[limit - 1].id) if len(msgs) > limit else ""
+        msgs = list(reversed(msgs[:limit]))
+        return [self._line(m) for m in msgs], self.chat_label(str(ch.id)), more
+
+    async def since(self, chat_id: str, after: str | None, limit: int = 60) -> list[dict]:
+        """Messages after `after` (oldest first) for the periodic look at a channel."""
+        await self.history(chat_id, 1)  # seeds the gateway-fed buffer
+        a = int(after) if after else None
+        return [{"id": str(mid), "author_id": aid, "is_bot": bot, "line": line}
+                for mid, aid, bot, line in self._hist[chat_id] if a is None or mid > a][-limit:]
 
     @contextlib.asynccontextmanager
     async def typing(self, chat_id: str):
@@ -246,15 +348,15 @@ class DiscordSide:
         """Recent lines before `before` (the burst being answered). Seeded once by REST, then kept from the gateway."""
         if chat_id not in self._hist:
             ch = await self._channel(chat_id)
-            buf: deque = deque(maxlen=max(limit, 50))
+            buf: deque = deque(maxlen=max(limit, 80))
             try:
-                async for m in ch.history(limit=limit + 10):
-                    buf.appendleft((m.id, self._line(m)))
+                async for m in ch.history(limit=max(limit, 30) + 10):
+                    buf.appendleft(self._entry(m))
             except discord.HTTPException:
                 pass
             self._hist[chat_id] = buf
         b = int(before) if before else None
-        lines = [line for mid, line in self._hist[chat_id] if b is None or mid < b]
+        lines = [line for mid, _, _, line in self._hist[chat_id] if b is None or mid < b]
         return lines[-limit:]
 
     def chat_label(self, chat_id: str) -> str:
