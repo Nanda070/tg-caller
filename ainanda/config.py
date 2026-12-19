@@ -37,7 +37,7 @@ class Project:
 @dataclass
 class Settings:
     model: str = "claude-haiku-5-5"
-    max_tokens: int = 300
+    max_tokens: int = 1024
     history_messages: int = 30
     debounce_s: float = 2.0
     daily_call_cap: int = 600

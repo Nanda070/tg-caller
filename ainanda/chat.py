@@ -214,6 +214,9 @@ class ChatBrain:
                     d.relays.append({"project": proj, "kind": kind, "summary": summary})
             elif b.type == "tool_use" and b.name == "react":
                 d.react = str((b.input or {}).get("emoji", "")).strip()[:16]
+        if getattr(msg, "stop_reason", None) == "max_tokens" and not d.relays:
+            log.warning("haiku: reply cut at max_tokens, not posted")
+            texts = []
         d.text = humanize("\n".join(texts))
         u = getattr(msg, "usage", None)
         if u is not None:
