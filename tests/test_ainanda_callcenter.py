@@ -392,6 +392,12 @@ class SkillsAndMemory(Base):
         self.assertIn("[new requests go here]", out)
         self.assertIn("my-site: no live session", out)
 
+    async def test_read_here_from_telegram_is_its_own_history(self):
+        self.engine()
+        out = await self.skills.run("read_channel", {"channel": "here"}, source="telegram", chat_id="owner")
+        self.assertIn("alex: yo", out)          # FakePlatform's Telegram history, not a Discord lookup
+        self.assertEqual(self.disc.read_calls, [])
+
     def test_memory_lookup_and_secret_filter(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "ken-does-own-re.md").write_text(

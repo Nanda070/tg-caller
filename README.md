@@ -8,7 +8,7 @@ A Telegram voice/text bridge for [Claude Code](https://claude.com/claude-code). 
 - **Natural turn-taking**: you can interrupt the bot (barge-in), it waits for you to finish a thought, it says "uh-huh" during long monologues, and hangs up when you say goodbye.
 - **Fast mode**: a Claude Haiku "brain" answers on the phone in about 1.3 s after you stop talking, streamed sentence by sentence. Real work is forwarded to a Claude Code session as a `task`.
 - **Claude Code channel plugin** (`channel/`): transcripts arrive in your session as channel messages; Claude answers with the `speak` tool.
-- **AI Nanda** (`ainanda/`): an always-on service that serves a Discord bot and Telegram text, one persona shared with voice calls, and routes requests to the right *coordinator session* of each of your projects (see [docs/ainanda.md](docs/ainanda.md)).
+- **AI Nanda** (`ainanda/`): an always-on service that serves a Discord bot and Telegram text, one persona shared with voice calls, and routes requests to the right *coordinator session* of each of your projects (see [docs/ainanda.md](docs/ainanda.md)). In chat it runs on Claude Sonnet and works like a call-center teammate: it checks live sessions, real chat history and the team's notes by itself, asks one clarifying question on a vague task, follows up on what it handed over, and reads the dev chat on its own every 15 minutes.
 - **Sans** (`sans/`): a small REST-only Discord CLI for coordinator sessions that talk to a community (see [docs/sans.md](docs/sans.md)).
 
 > **Language note.** Everything in the repository is English: code, docs, log messages and the built-in persona prompts. The *default speech models* are Russian (GigaAM STT, Silero TTS), because the project was built for Russian calls, and they are not multilingual; see [Languages](#languages) for how to run in English or another language.
@@ -303,7 +303,7 @@ What is and is not language-independent today:
 
 ## AI Nanda and Sans
 
-`ainanda-serve` (package `ainanda/`, config `ainanda.toml`, plugin `ainanda-channel/`): one persona for Discord, Telegram text and voice calls; only the configured **owner** can give tasks, others can chat; requests are relayed to the live Claude Code *coordinator session* of the right project (`ainanda listen` under the Monitor tool, or the `ainanda-channel` plugin) and the answer is posted back where the question came from. Details, commands, routing and cost: **[docs/ainanda.md](docs/ainanda.md)**.
+`ainanda-serve` (package `ainanda/`, config `ainanda.toml`, plugin `ainanda-channel/`): one persona for Discord, Telegram text and voice calls; only the configured **owner** can give tasks, others can chat; requests are relayed to the live Claude Code *coordinator session* of the right project (`ainanda listen` under the Monitor tool, or the `ainanda-channel` plugin) and the answer is posted back where the question came from. Chat runs on `chat_model` (Claude Sonnet 5.5) with read-only tools (live sessions, channel history, memory files); calls keep `voice_model` (Claude Haiku 5.5) for speed. Details, commands, routing and cost: **[docs/ainanda.md](docs/ainanda.md)**.
 
 `sans` (package `sans/`, config `sans.toml`): REST-only Discord CLI for coordinator sessions to watch and answer in a public community server as a separate bot. Not part of AI Nanda. **[docs/sans.md](docs/sans.md)**.
 

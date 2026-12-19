@@ -146,13 +146,14 @@ class Skills:
     # ---------- history ----------
     async def read(self, ref: str, limit, before: str | None, *, source: str, chat_id: str, thread: bool = False) -> str:
         d = self.platforms.get("discord")
-        if ref in ("", "here", "this", "current") and source == "discord":
+        here = ref in ("", "here", "this", "current", chat_id)
+        if here and source and source != "discord":   # this Telegram chat: its own short history
+            p = self.platforms.get(source)
+            lines = await p.history(chat_id, int(limit or 20)) if p else []
+            return "\n".join(lines) or lang.t("skills.read_empty")
+        if here:
             ref = chat_id
         if d is None or not hasattr(d, "read"):
-            if source and source != "discord" and ref in ("", "here", chat_id):
-                p = self.platforms.get(source)
-                lines = await p.history(chat_id, int(limit or 20)) if p else []
-                return "\n".join(lines) or lang.t("skills.read_empty")
             return lang.t("skills.no_discord")
         limit = max(1, min(int(limit or 20), 50))
         lines, label, more = await d.read(ref, limit, before, thread=thread, current=chat_id if source == "discord" else "")

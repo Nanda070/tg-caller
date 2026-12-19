@@ -355,7 +355,8 @@ class ChatBrain:
             if not answered and reads:
                 log.info("chat: still reading after %d steps, no answer", steps)
             break
-        if t.mode == "reply" and t.new and not (d.text or d.react or d.relays) and t.source == "discord" and not t.author_is_bot:
+        if (t.mode == "reply" and t.direct and t.new and not (d.text or d.react or d.relays) and t.source == "discord"
+                and not t.author_is_bot):
             d.react = "👀"  # addressed directly but nothing to say: still show it was seen
         log.info("chat turn (%s, %s): %d calls, %d tool steps %s, in %d (cache read %d, write %d) out %d, %.1fs",
                  model, t.mode, stats["calls"], steps, d.tools_used or "", stats["in"], stats["cache_r"],

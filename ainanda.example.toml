@@ -4,8 +4,18 @@
 
 [ainanda]
 # lang_pack = "lang.local"   # optional: TOML file or directory overriding the English prompt/persona texts (see docs/ainanda.md)
-model = "claude-haiku-5-5"
-max_tokens = 1024             # cap per reply; the prompt keeps replies short
+chat_model = "claude-sonnet-5-5"   # Discord / Telegram text brain (adaptive thinking at chat_effort)
+voice_model = "claude-haiku-5-5"   # phone calls: speed first (used by tgcall-serve through ainanda-serve)
+chat_effort = "low"               # low = fastest first token; medium/high think longer
+max_tool_steps = 3                # read-tool rounds per turn (sessions, history, memory) before it must answer
+# What the bot may search with memory_lookup (people, rules, decisions). Lines that look like secrets are dropped.
+memory_paths = ["C:/Users/YOU/.claude/projects/YOUR-PROJECT/memory",   # files, folders of *.md or globs
+                "C:/path/to/my-app/docs/*/ai/ledger.md"]                # decision ledgers
+sweep_interval_s = 900            # reads sweep_channels on its own this often and decides whether to chime in (0 = off)
+# sweep_channels = ["..."]        # default: gate_channel
+nudge_after_s = 600               # owner's relay without answer this long -> one honest status line
+max_nudges = 3
+max_tokens = 2048             # cap per reply; the prompt keeps replies short
 history_messages = 30         # channel context given to the model
 debounce_s = 2.0              # wait this long after a person's last message before answering (bursts are merged)
 daily_call_cap = 600          # model calls per day; past it AI Nanda only relays (owner) or stays silent (others)

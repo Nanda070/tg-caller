@@ -321,7 +321,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await e.incoming(self.msg("talking to someone else", direct=False))  # channel without requireMention
         await self.settle()
         self.assertEqual(self.disc.sent, [])
-        self.assertEqual(self.disc.reacts, [("m1", "👀")])  # delivered to it: seen, no text
+        self.assertEqual(self.disc.reacts, [])  # not addressed (no mention needed there): no 👀 on everything
         self.assertEqual(len(self.ai.calls), 1)
 
     async def test_haiku_still_forces_a_tool_call(self):

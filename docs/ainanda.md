@@ -10,7 +10,7 @@
           ▼                                 ▼
  ┌──────────────────────────┐   tg_text   ┌──────────────────┐
  │ ainanda-serve (python)   │◄────────────│ tgcall-serve     │  calls, STT/TTS, Pyrogram
- │  gate → debounce → Haiku │  /message   │                  │
+ │ gate → debounce → Sonnet │  /message   │                  │
  │  hub: coordinators,relays│────────────►│                  │
  │  API 127.0.0.1:<port>    │             └──────────────────┘
  └───────────▲──────────────┘
@@ -23,7 +23,7 @@
 
 Two processes:
 
-- **`ainanda-serve`** (package `ainanda/`): the only owner of the Discord bot token. Discord gateway (discord.py), a Claude Haiku brain (`ANTHROPIC_API_KEY` from the `.env` named in `anthropic_env`), the coordinator hub and a local API. Random port; port and token in `run/ainanda.json` and `~/.claude/channels/ainanda/serve.json`.
+- **`ainanda-serve`** (package `ainanda/`): the only owner of the Discord bot token. Discord gateway (discord.py), the chat brain (Claude Sonnet 5.5 by default, `chat_model`; `ANTHROPIC_API_KEY` from the `.env` named in `anthropic_env`), the coordinator hub and a local API. Random port; port and token in `run/ainanda.json` and `~/.claude/channels/ainanda/serve.json`.
 - **`tgcall-serve`**: owns the Telegram session and the calls. The owner's text messages to the second account arrive as `tg_text` events on `/events`; `ainanda-serve` listens and answers through `POST /message`. Why two processes: only one process may hold the Telegram session file, `tgcall-serve` carries the heavy STT/TTS, and a crash or restart of one does not take the other down. They talk over HTTP only; neither package imports the other.
 
 ### Who talks to whom
@@ -32,8 +32,10 @@ Two processes:
 - In channels a mention of the bot or a reply to its message is needed (as in `access.json`); in DMs it is not.
 - **Tasks only from the owner** (`owner_id`). Requests from anybody else reach the session as a question/info (enforced in code, not only in the prompt).
 - Questions about bans / ToS / detection risk: the model is not called and nobody gets an answer; an `info` note "asked about bans, did not answer" goes to the session (at most once an hour per person).
-- Chit-chat and what is in the knowledge snapshot is answered directly. Knowledge: the persona file (`agent_md`), project READMEs, open PRs/issues via `gh` (refreshed every 10 min), the last 30 channel messages.
-- Work and anything it does not know: a short "asking" (or 👀) plus a **relay** to the coordinator session of the project. The session's answer is posted in the same channel as a reply to the person.
+- Chit-chat and what is in the knowledge snapshot is answered directly. Knowledge: the persona file (`agent_md`), project READMEs, open PRs/issues via `gh` (refreshed every 10 min), the last 30 channel messages (marked as partial).
+- What it checks by itself in the same turn (see [Call-center brain](#call-center-brain)): live sessions and the requests they hold, real channel/thread history, the team's notes.
+- Work and anything it cannot check: a short "asking" (or 👀) plus a **relay** to the coordinator session of the project. The session's answer is posted in the same channel as a reply to the person.
+- Every mention, reply to the bot or DM gets a real line, from anyone on the team (a bare tag: it reads the chat and responds to what is going on). Requests from anyone but the owner are never tasks.
 - A person adding to a message thread with an open request becomes a `followup` to the same session, no model call.
 - Ping-pong guard against other bots: at most `bot_reply_limit` (4) replies to bots per channel per 10 minutes.
 
@@ -79,6 +81,29 @@ A request for project P goes to **the live session of P that is working now**: f
 
 At most once per 10 minutes per project; `info`-kind requests never start sessions.
 
+## Call-center brain
+
+Chat (Discord, Telegram text) runs on `chat_model` (default `claude-sonnet-5-5`): adaptive thinking at `chat_effort` (`low`), `tool_choice: auto` (Sonnet 5.5 rejects forced tool use), the server-side refusal fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`). Voice calls keep `voice_model` (default `claude-haiku-5-5`), which `tgcall-serve` reads from `/voice/static`. The output contract is unchanged: the chat only sees what goes through `say` (`reply_to` optional), `react`, `relay_to_session`, `stay_silent`; free text next to a tool call is dropped.
+
+**Read-only tools, one turn.** The model may call these and gets the results in the same turn, up to `max_tool_steps` (3) rounds, then it must answer:
+
+| Tool | Source | Notes |
+|:---|:---|:---|
+| `sessions_status(project?)` | the hub's own state | live coordinators per project: busy / active / idle for how long, title, last prompt, PR, which one gets new requests; open relays with kind, author, age and status (sent, taken, in progress, answered, queued). No session or no data is said as such. |
+| `read_channel(channel, limit, before?)` | Discord REST | id, `<#id>`, link or name; `here` = this chat. Lines: time, author (id, bot), reply-to, text, file names, embed titles, stickers, `#message id`; `before` pages back. Dev-server channels and access.json groups only; never `public_channels` or other people's DMs. |
+| `read_thread(thread, limit)` | Discord REST | a thread by id, link or name (active threads searched). |
+| `memory_lookup(query)` | `memory_paths` | keyword search over Markdown files, folders or globs (the owner's Claude memory, decision ledgers). Re-read when a file changes; lines that look like tokens, keys, passwords or `.env` assignments are dropped. Paths live only in your local `ainanda.toml`. |
+
+The prompt says the history it got is partial and to describe only messages it was shown.
+
+**Direct messages always get a line.** A mention, reply to the bot or DM (`Msg.direct`) that ends with silence, a bare reaction on a bare tag, or the bot's own previous line word for word gets one more round ("answer with say, do not repeat"). A reaction is still fine for "ok thanks".
+
+**Owner's tasks.** Vague: one short clarifying question first (prompt rule), then the relay with details. After a relay from the owner (Discord or Telegram text): when the session acknowledges it the bot posts `<session> took it` as a reply; while it stays unanswered it posts one honest status line (`r1a2b3: no answer yet (12 min). Where it is: queued, no session`) after `nudge_after_s` (600) of silence, at most `max_nudges` (3) times; a progress reply resets the timer, the final answer stops it.
+
+**Its own look at the chat.** Every `sweep_interval_s` (900) it reads `sweep_channels` (default: `gate_channel`) since its last look. Nothing new from people (own lines, messages it already answered, ban/ToS questions are skipped): no model call. Otherwise the brain decides; the prompt says usually stay silent, chime in only with real help, an own idea or a light joke. A sweep never creates relays or tasks. `sweep_interval_s = 0` turns it off. The first look after a start only remembers where it is.
+
+**Cost.** Each tool round is one more call with the persona and knowledge read from the prompt cache; one line per turn in `ainanda.log` (`chat turn (model, mode): calls, tool steps, tokens in / cache read / cache write / out, seconds`); `run/ainanda-usage.json` counts calls per model. `daily_call_cap` counts every call.
+
 ## One persona: voice, Telegram text, Discord
 
 - Persona, handoff rules and knowledge are shared (`ainanda/persona.py` + `knowledge.py`); only a style layer differs: chat (short, slang, reactions) or voice (one or two sentences, no markdown, easy to listen to).
@@ -91,9 +116,10 @@ At most once per 10 minutes per project; `info`-kind requests never start sessio
 ## Cost (minimal API use)
 
 - The model is called only for messages that passed access and mention checks; a burst from one person within 2 s is one call.
-- One call is ~10-12k input tokens (persona + knowledge under prompt caching, `cache_control`), up to 300 output, no thinking, low effort. Haiku 5.5: $0.10 / 1M input, $0.50 / 1M output, cache reads cheaper (check the pricing page): a fraction of a cent per reply.
+- One call is ~10-20k input tokens (persona + knowledge under prompt caching, `cache_control`), a few hundred output, low effort. Chat on Sonnet 5.5: $2 / 1M input, $10 / 1M output, cache reads $0.10 / 1M (check the pricing page); a reply with a tool round is about 1-3 cents. Voice on Haiku 5.5: $0.10 / $0.50 per 1M.
+- Set `chat_model = "claude-haiku-5-5"` to go back to the cheap, fast and less careful chat brain (forced tool call, no thinking).
 - Session answers are posted as is (no model); `style="voice"` is one more short call.
-- `daily_call_cap` (600/day): after it the owner is relayed directly and everybody else gets silence. Counter: `run/ainanda-usage.json`, `ainanda status`.
+- `daily_call_cap` (600/day, every model call including tool rounds and sweeps): after it the owner is relayed directly and everybody else gets silence. Counter: `run/ainanda-usage.json`, `ainanda status`.
 
 ## Run
 
@@ -146,6 +172,7 @@ Rollback: `claude plugin enable discord@claude-plugins-official`, restore the fl
 
 ```powershell
 uv run python -m unittest tests.test_ainanda      # hub, routing, access, ban questions, owner-only tasks, relays both ways, API, listen (reconnect), hook
+uv run python -m unittest tests.test_ainanda_callcenter  # tool loop, direct-mention retry, clarify-then-relay, follow-ups, sweep, history lines, memory
 cd ainanda-channel; bun test.ts                    # channel protocol
 ```
 
