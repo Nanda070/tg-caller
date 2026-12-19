@@ -100,6 +100,18 @@ def launch_coordinator(s: Settings, project: str, task: str) -> bool:
     p = s.projects.get(project)
     if not p or not p.path or not s.autostart_cmd:
         return False
+    if s.autostart_cmd.startswith("claude://"):
+        # Claude Desktop deep link: a new Code session in the project folder with the prompt in the composer
+        # (the app asks to confirm the folder; the prompt is sent from the app).
+        from urllib.parse import quote
+        url = s.autostart_cmd.format(project=quote(project, safe=""), task=quote(task, safe=""),
+                                     folder=quote(p.path, safe=""))
+        log.info("opening a Claude Desktop session for %s", project)
+        if os.name == "nt":
+            os.startfile(url)  # noqa: S606
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", url], start_new_session=True)
+        return True
     cmd = s.autostart_cmd.format(project=project, task=task.replace('"', "'"))
     log.info("starting coordinator for %s", project)
     if os.name == "nt":
