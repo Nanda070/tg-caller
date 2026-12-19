@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
+import os
 import subprocess
 import time
 import wave
@@ -21,6 +23,16 @@ _style = {"rate": "+0%", "pitch": "+0Hz"}
 _rates: dict[str, str] = {}  # per-voice rate overrides
 _engines: dict[str, voices.Engine] = {}
 LEAD_S = 0.03  # a hair of silence so the first phoneme is not clipped when the stream starts
+_seq = itertools.count(1)
+
+
+def unique_stem(prefix: str) -> str:
+    """A file stem no other render in this process (or another process) gets.
+
+    time.time_ns() alone is not enough: on Windows it ticks every 15.6 ms, so the sentences of one reply, whose TTS
+    starts in the same loop turn, got the same say_<ns>.wav and overwrote each other; the call then played one
+    sentence several times and lost the others (live 2026-12-19)."""
+    return f"{prefix}_{time.time_ns()}_{os.getpid()}_{next(_seq)}"
 
 
 def set_style(rate: str, pitch: str, rates: dict | None = None) -> None:
@@ -121,7 +133,7 @@ def duration(path: Path) -> float:
 
 
 async def prepare(text: str, voice: str, repeat: int) -> tuple[Path, float]:
-    stamp = time.time_ns()
+    stamp = unique_stem("x")[2:]
     speech, _ = await render(text, voice, f"tts_{stamp}", lead=0.0)
     final = TMP_DIR / f"call_{stamp}.wav"
     await asyncio.to_thread(build_call_audio, speech, repeat, final)
@@ -130,7 +142,7 @@ async def prepare(text: str, voice: str, repeat: int) -> tuple[Path, float]:
 
 async def speech_file(text: str, voice: str) -> tuple[Path, float]:
     """Plain TTS of one reply (no lead silence); caller plays it into an open call."""
-    return await render(text, voice, f"say_{time.time_ns()}")
+    return await render(text, voice, unique_stem("say"))
 
 
 def _phrase_path(text: str, voice: str, lead: float) -> Path:
@@ -157,11 +169,11 @@ async def phrase(text: str, voice: str, lead: float = 0.4) -> tuple[Path, float]
     key = final.stem[len("keep_"):]
     if not final.exists():
         if engine_for(voice) is None:
-            sp = await synthesize(text, voice, TMP_DIR / f"tts_{key}.mp3")
+            sp = await synthesize(text, voice, TMP_DIR / f"{unique_stem('tts_' + key)}.mp3")
             await asyncio.to_thread(build_call_audio, sp, 1, final, lead)
             sp.unlink(missing_ok=True)
         else:
-            tmp, _ = await render(text, voice, f"tmpkeep_{key}", lead=lead)
+            tmp, _ = await render(text, voice, unique_stem(f"tmpkeep_{key}"), lead=lead)
             tmp.replace(final)
     return final, await asyncio.to_thread(duration, final)
 

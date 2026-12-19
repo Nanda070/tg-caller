@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from collections import deque
@@ -94,6 +95,12 @@ class Item:
     dur: float = 0.0
     text: str = ""
     turn: Turn | None = None
+    plays: int = 0  # play() calls for it: 1 normally, 2 if a hard cut replayed it
+    done: bool = False  # played to its end: never played again
+
+
+MAX_REPLAYS = 1  # a hard-cut sentence is replayed from its start at most once
+ECHO_WINDOW_S = 8.0  # our own voice coming back from his phone: compared with what we said this long ago
 
 
 @dataclass
@@ -111,6 +118,7 @@ class Cut:
     hard: bool = False
     stop_word: bool = False  # he said "stop"/"wait": never resume this reply
     words: bool = False  # the quick transcript of his barge-in has real words: never resume
+    echo: bool = False  # the quick transcript is our own voice coming back: not him, no hard stop
     checked_at: float = 0.0  # last quick transcript of the barge window
     soft_task: asyncio.Task | None = None  # soft cut: stop anyway after barge_soft_max_s
 
@@ -159,6 +167,9 @@ class Session:
     last_voice: float = 0.0  # last time his voice was heard (segmenter in speech, not quiet)
     loading_said: bool = False
     transcribing: bool = False
+    play_t0: float = 0.0  # when the current play() was started
+    play_name: str = ""  # its file
+    said: deque = field(default_factory=lambda: deque(maxlen=12))  # (time, text) we played: echo check
 
 
 class Service:
@@ -369,7 +380,7 @@ class Service:
             c.last_voice = time.time()
         cut = c.pending_cut
         if cut is not None:
-            if (not cut.hard and c.now is not None and c.now is cut.playing
+            if (not cut.hard and not cut.echo and c.now is not None and c.now is cut.playing
                     and seg.voiced * FRAME_MS / 1000 >= self.cfg.barge_hard_s):
                 self._hard_stop(c, "long speech over the bot")
             # what is he saying over us? quick transcripts every ~0.3 s from 0.3 s of voice: stop words stop
@@ -449,6 +460,10 @@ class Service:
             e.text = None
             return
         e.text = normalize(text) if text else text
+        if e.text and self._is_echo(c, e.text):
+            log.info("early transcript is our own voice coming back (%r): ignored", preview(e.text, 30))
+            e.text = ""
+            return
         if e.text and self.cfg.barge_in and is_stop(e.text):
             if c.pending_cut is None and c.now is not None and c.speaking:
                 self._soft_cut(c)
@@ -461,6 +476,27 @@ class Service:
                 and not self._skip_filler(c, e.text) and not looks_unfinished(e.text)):
             e.turn = Turn(e.text)
             e.turn.task = asyncio.create_task(self._turn(c, e.turn))
+
+    @staticmethod
+    def _words(text: str) -> list[str]:
+        return re.findall(r"\w+", text.lower().replace("ё", "е"))
+
+    def _is_echo(self, c: Session, text: str) -> bool:
+        """His phone sends our own voice back (speaker, weak echo cancelling): most words of `text` are words we
+        said in the last ECHO_WINDOW_S (or are saying now)."""
+        words = self._words(text)
+        if len(words) < 2:
+            return False
+        now = time.time()
+        ours = set()
+        for t, s in c.said:
+            if now - t <= ECHO_WINDOW_S:
+                ours.update(self._words(s))
+        if c.now is not None and c.now.text:
+            ours.update(self._words(c.now.text))
+        if not ours:
+            return False
+        return sum(w in ours for w in words) / len(words) >= 0.7
 
     def _skip_filler(self, c: Session, text: str) -> bool:
         """A lone "uh-huh"/"yeah" is not answered, unless it answers our question."""
@@ -499,7 +535,13 @@ class Service:
         it = cut.playing
         if it is not None and c.now is it:
             cut.partial = it.text
-            cut.stash.insert(0, it)
+            if it.plays <= MAX_REPLAYS:
+                cut.stash.insert(0, it)  # if it was only noise, this sentence is said again from its start
+            else:
+                log.info("hard cut: %r was already replayed, not again", preview(it.text, 30))
+                it.done = True
+                if it.turn is not None:
+                    it.turn.played += 1  # counts as over, so the turn can still drain
             c.cut_ev.set()
             c.speaking = False
             asyncio.get_event_loop().create_task(self._stop_audio(c, t0))
@@ -518,7 +560,7 @@ class Service:
     async def _soft_deadline(self, c: Session, cut: Cut) -> None:
         """Soft cut: the current chunk may finish, but never longer than barge_soft_max_s after he started."""
         await asyncio.sleep(self.cfg.barge_soft_max_s)
-        if c.pending_cut is cut and not cut.hard and c.now is not None and c.now is cut.playing:
+        if c.pending_cut is cut and not cut.hard and not cut.echo and c.now is not None and c.now is cut.playing:
             self._hard_stop(c, "long chunk, he is talking")
 
     async def _barge_check(self, c: Session, cut: Cut, audio) -> None:
@@ -528,6 +570,11 @@ class Service:
             return
         text = normalize(text) if text else ""
         if c.pending_cut is not cut or not text:
+            return
+        if self._is_echo(c, text):
+            if not cut.echo:
+                log.info("barge-in was our own voice coming back (%r): not him", preview(text, 30))
+            cut.echo = True
             return
         if is_stop(text):
             cut.stop_word = True
@@ -562,9 +609,12 @@ class Service:
             cut.soft_task.cancel()
         if cut.turn is not None:
             cut.turn.cut = False
-        for it in cut.stash:
+        back = [it for it in cut.stash if not it.done]
+        for it in back:
             c.say_q.put_nowait(it)
-        log.info("barge-in but it was %s: resuming the reply", why)
+        replay = [it for it in back if it.plays > 0]
+        log.info("barge-in but it was %s: resuming the reply (%d queued%s)", why, len(back),
+                 f", replaying {preview(replay[0].text, 30)!r}" if replay else "")
         self.hub.publish("barge_resumed", call_id=c.id, why=why)
 
     def _drop_cut(self, c: Session, cut: Cut) -> None:
@@ -665,6 +715,9 @@ class Service:
     def _on_stream_end(self, uid: int) -> None:
         c = self.call
         if c and c.uid == uid:
+            if c.now is None:
+                log.info("stream end with nothing playing (%s, %.2fs after its play)", c.play_name or "-",
+                         time.time() - c.play_t0 if c.play_t0 else -1)
             c.stream_end.set()
 
     def _on_left(self, uid: int) -> None:
@@ -695,6 +748,7 @@ class Service:
         self.hub.publish("call_started", call_id=c.id, direction="incoming")
         try:
             greet, _ = await tts.phrase(lang.t("service.greeting"), self.cfg.voice, lead=0.5)
+            c.said.append((time.time(), lang.t("service.greeting")))
             await self.be.accept_call(uid, greet)
             await self.be.start_record(uid)
         except Exception as e:  # noqa: BLE001
@@ -769,6 +823,9 @@ class Service:
                 text = ""
             text = normalize(text) if text else text
         cut = c.pending_cut
+        if text and self._is_echo(c, text):
+            log.info("utterance is our own voice coming back (%r): ignored", preview(text, 30))
+            text = ""
         if not text or c.ended.is_set():
             drop_spec()
             if cut is not None:
@@ -983,6 +1040,9 @@ class Service:
                     dur = it.dur or await asyncio.to_thread(tts.duration, path)
                 if t is not None and (t.merged or t.cut_text is not None):
                     continue
+                if it.done:  # never play a finished sentence twice
+                    log.warning("not replaying a finished sentence: %r", preview(it.text, 40))
+                    continue
                 if c.pending_cut is not None:  # he is talking over us right now: keep it for later
                     c.pending_cut.stash.append(it)
                     continue
@@ -1003,6 +1063,11 @@ class Service:
                     log.info("LATENCY end of speech -> first sound: %.2fs (from pause trigger %.2fs)",
                              lat, lat_det)
                     self.hub.publish("latency", call_id=c.id, seconds=round(lat, 2))
+                it.plays += 1
+                c.play_t0, c.play_name = time.time(), Path(path).name
+                c.said.append((c.play_t0, it.text))
+                log.info("play %s (%.2fs, %s): %r", c.play_name, dur,
+                         "first" if it.plays == 1 else f"replay {it.plays - 1} after a hard cut", preview(it.text, 40))
                 await self.be.play(c.uid, path)
                 if not c.cut_ev.is_set():
                     ends = [asyncio.ensure_future(c.stream_end.wait()), asyncio.ensure_future(c.cut_ev.wait())]
@@ -1012,6 +1077,12 @@ class Service:
                 if c.cut_ev.is_set():
                     cut = True
                     continue
+                el = time.time() - c.play_t0
+                if c.stream_end.is_set():
+                    log.info("stream end %s after %.2fs (audio %.2fs)", c.play_name, el, dur)
+                else:
+                    log.warning("no stream end for %s after %.2fs (audio %.2fs): going on", c.play_name, el, dur)
+                it.done = True
                 if t is not None:
                     t.played += 1
                     t.spoken.append(it.text)
