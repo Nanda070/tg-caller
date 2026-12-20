@@ -149,12 +149,15 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
                 self.model = self._ctx["model"]  # ainanda.toml voice_model (calls stay on the fast model)
 
         def turn_system(self):
-            return self._ctx["system"] if self._ctx else super().turn_system()
+            if not self._ctx:
+                return super().turn_system()
+            blk = self.call_block()
+            return self._ctx["system"] + ([{"type": "text", "text": blk}] if blk else [])
 
         def tools(self) -> list[dict]:
             if not self._ctx:
                 return super().tools()
-            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), callback_tool(), hangup_tool()]
+            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), callback_tool(), *self.answer_tools(), hangup_tool()]
 
         def _project(self, tool_input: dict) -> str:
             ctx = self._ctx or {}

@@ -169,6 +169,7 @@ class Session:
     transcribing: bool = False
     play_t0: float = 0.0  # when the current play() was started
     play_name: str = ""  # its file
+    heard: list = field(default_factory=list)  # everything the owner said (transcripts), for the /call result
     said: deque = field(default_factory=lambda: deque(maxlen=12))  # (time, text) we played: echo check
 
 
@@ -872,6 +873,7 @@ class Service:
     def _submit(self, c: Session, text: str, marks, spec: Turn | None, quiet: float | None = None) -> None:
         c.seq += 1
         ev = {"audio_s": None} if quiet is None else {"pause_s": round(quiet, 2)}
+        c.heard.append(text)
         self.hub.publish("transcript", call_id=c.id, seq=c.seq, text=text, **ev)
         if c.brain:
             bye = bool(self.cfg.hangup_on_goodbye and goodbye(text))
@@ -1145,7 +1147,8 @@ class Service:
             self.call = None
         dur = round(time.time() - c.started, 1)
         log.info("call ended: %s (%ss)", reason, dur)
-        self.hub.publish("call_ended", call_id=c.id, reason=reason, duration_s=dur, utterances=c.seq)
+        extra = self._call_result(c) if c.direction == "outgoing" and c.listen else {}
+        self.hub.publish("call_ended", call_id=c.id, reason=reason, duration_s=dur, utterances=c.seq, **extra)
         c.early = None
         if self.call is None:
             if self.busy:
@@ -1155,19 +1158,19 @@ class Service:
 
     # ---- outgoing ----
     async def start_call(self, text: str, *, repeat: int = 1, voice: str | None = None, timeout: int = 30,
-                         listen: bool = False, wait: bool = False) -> dict:
+                         listen: bool = False, wait: bool = False, caller: str = "") -> dict:
         if self.target_id is None:
             raise ApiError(503, "service not ready")
         if self._call_lock.locked() or self.call:
             raise ApiError(409, "a call is already active")
         fut: asyncio.Future = asyncio.get_event_loop().create_future()
-        task = asyncio.create_task(self._outgoing(text, repeat, voice or self.cfg.voice, timeout, listen, fut))
+        task = asyncio.create_task(self._outgoing(text, repeat, voice or self.cfg.voice, timeout, listen, fut, caller))
         first = await fut
         if wait:
             return await task
         return first
 
-    async def _outgoing(self, text, repeat, voice, timeout, listen, fut: asyncio.Future) -> dict:
+    async def _outgoing(self, text, repeat, voice, timeout, listen, fut: asyncio.Future, caller: str = "") -> dict:
         async with self._call_lock:
             def early(res: dict):
                 if not fut.done():
@@ -1180,6 +1183,8 @@ class Service:
                 c = self._new_session(self.target_id, "outgoing", listen=listen)
                 self.call = c
                 if listen:
+                    if c.brain is not None and hasattr(c.brain, "set_call_context"):
+                        c.brain.set_call_context(text, caller)  # the opening is the call's purpose
                     self._models_up()
                 self.hub.publish("call_started", call_id=c.id, direction="outgoing")
                 log.info("calling (timeout %ss) call %s", timeout, c.id)
@@ -1200,7 +1205,10 @@ class Service:
                     if not c.ended.is_set():
                         await asyncio.sleep(1.0)
                         await self._end(c, "done")
-                return {"ok": True, "status": "answered", "exit": EXIT_OK, "call_id": c.id, "reason": c.reason}
+                res = {"ok": True, "status": "answered", "exit": EXIT_OK, "call_id": c.id, "reason": c.reason}
+                if listen:
+                    res.update(self._call_result(c))
+                return res
             except ApiError:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -1210,6 +1218,12 @@ class Service:
                 return early({"ok": False, "status": "error", "exit": EXIT_ERROR, "error": type(e).__name__})
             finally:
                 tts.cleanup()
+
+    @staticmethod
+    def _call_result(c: Session) -> dict:
+        """What the owner answered in a call a session started: the brain's recorded answer + his transcribed words."""
+        ans = getattr(c.brain, "answer", None) if c.brain else None
+        return {"answer": ans, "heard": list(c.heard)}
 
     async def send_message(self, text: str) -> dict:
         if self.target_id is None:

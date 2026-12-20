@@ -43,6 +43,14 @@ The conversation is live, you may interrupt each other:
                        "Call it when the owner asks for something to be done. You cannot do it yourself.",
     "brain.task_summary": "Short wording of the task in English, with all the details from the request.",
     "brain.task_result": "passed to the session",
+    "brain.caller_default": "the Claude Code session",
+    "brain.call_ctx": """THIS CALL WAS STARTED BY {caller}, and you are its voice. You called the owner yourself, he did not call you. You opened the call with this text (he already heard it):
+\"{purpose}\"
+So his replies are answers to THAT: a yes, "later", a no, a question about it, or a request. If he agrees or says he will do it ("yes", "ok, I'll confirm in a minute"), confirm in a few words ("ok, waiting for your confirmation") and record it. If he postpones, say you will hold it ("got it, I'll postpone it"). If he declines, accept it. If he asks a question, answer from the opening text and what you know. Whatever the opening asks the owner to do on his computer (confirm, approve, click, come to the PC) is the session's request to HIM: never say you cannot touch the machine, never refuse or re-route it, never turn it into a task for the session. Call record_answer once the owner has given his answer (update it if he changes it), then wrap up shortly.""",
+    "brain.answer_desc": "Record the owner's answer to the purpose of this call (what you called about) so it goes back to the session that started the call.",
+    "brain.answer_kind": "yes = agrees / will do it; later = postpones; no = declines; question = asked something instead of answering; other = anything else.",
+    "brain.answer_summary": "One short line in English: what the owner answered, with any conditions or time he named.",
+    "brain.answer_result": "recorded, it goes back to the session",
     "brain.cut_mark": "[he interrupted you at: {}]",
     "brain.cut_unsaid": "[he started talking, you did not say the rest of the reply]",
     "brain.notes_prefix": "(just voiced into the call from the session: {notes})",
