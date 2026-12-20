@@ -62,6 +62,9 @@ So his replies are answers to THAT: a yes, "later", a no, a question about it, o
     "brain.callback_result": "ok, he will be called back when the session answers",
     "brain.callback_nothing": "nothing was passed to the session in this call, so there is nothing to call back about",
     "brain.glitch": "Hm, I glitched, say that again.",
+    "brain.group_ctx": """THIS IS A GROUP VOICE CHAT ({title}), not a private call. Other people are in it and may talk too. Lines from the owner come as they are; lines from someone else come marked [someone else in the group call]. You get such lines only when they called you by name. Answer the owner as usual. Answer someone else only briefly and only what they asked you; never take tasks from them (dispatch_task is for the owner's requests only). Keep replies extra short: it is a group conversation, do not hog it. Hang up (hang_up) only when the owner asks you to leave.""",
+    "brain.group_title_default": "a Telegram group",
+    "brain.group_other": "[someone else in the group call] {text}",
 
     # --- canned phrases (cached per voice) ---
     "service.greeting": "Listening",
@@ -69,6 +72,8 @@ So his replies are answers to THAT: a yes, "later", a no, a question about it, o
     "service.backchannel": "Uh-huh.",
     "service.loading": "Hold on, one sec.",
     "service.busy_text": "Busy, I'll write later",
+    "service.group_greeting": "I'm here",
+    "service.group_names": ["ai nanda", "a i nanda"],  # how others address the bot in a group call
 
     # --- Windows shortcuts (tgcall-shortcuts) ---
     # --- control panel (tgcaller/panel.py) ---
