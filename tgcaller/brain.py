@@ -167,6 +167,7 @@ class Brain:
         self.call_purpose = ""  # outgoing call: the opening text the session asked to say (what the call is about)
         self.call_caller = ""
         self.answer: dict | None = None  # {"kind", "summary"}: the owner's answer to the call's purpose
+        self.group_title: str | None = None  # set in a group voice chat (others may talk)
 
     def set_call_context(self, purpose: str, caller: str = "") -> None:
         """This call was started by a session (/call): the opening text is the call's purpose and the brain speaks
@@ -176,10 +177,18 @@ class Brain:
         if self.call_purpose:
             self.said.append(self.call_purpose)
 
+    def set_group_context(self, title: str = "") -> None:
+        """This is a group voice chat: others may talk; the brain answers the owner, others only when named."""
+        self.group_title = title.strip() or lang.t("brain.group_title_default")
+
     def call_block(self) -> str:
-        if not self.call_purpose:
-            return ""
-        return lang.t("brain.call_ctx", purpose=self.call_purpose, caller=self.call_caller or lang.t("brain.caller_default"))
+        parts = []
+        if self.group_title is not None:
+            parts.append(lang.t("brain.group_ctx", title=self.group_title))
+        if self.call_purpose:
+            parts.append(lang.t("brain.call_ctx", purpose=self.call_purpose,
+                                caller=self.call_caller or lang.t("brain.caller_default")))
+        return "\n\n".join(parts)
 
     def answer_tools(self) -> list[dict]:
         return [answer_tool()] if self.call_purpose else []

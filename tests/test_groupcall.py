@@ -109,5 +109,22 @@ class SpeakerTest(unittest.TestCase):
         self.assertFalse(gc.addressed("anything", []))
 
 
+class BrainContextTest(unittest.TestCase):
+    def test_group_block(self):
+        from tgcaller.brain import Brain
+
+        b = Brain(client=object())
+        self.assertEqual(b.call_block(), "")
+        b.set_group_context("Team chat")
+        self.assertIn("Team chat", b.call_block())
+        self.assertIn("Team chat", b.turn_system())
+        b.set_call_context("Hi, about the release")
+        self.assertIn("Team chat", b.call_block())
+        self.assertIn("about the release", b.call_block())
+        b2 = Brain(client=object())
+        b2.set_group_context("")
+        self.assertTrue(b2.call_block())  # default title
+
+
 if __name__ == "__main__":
     unittest.main()
