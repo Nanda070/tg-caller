@@ -116,6 +116,11 @@ class PyTgBackend(Backend):
 
         await calls.start()
         self.me_id = getattr(getattr(self.app, "me", None), "id", None)
+        if self.me_id is None:
+            try:
+                self.me_id = (await self.app.get_me()).id
+            except Exception as e:  # noqa: BLE001
+                log.warning("get_me failed: %s (group call invites will not be recognised)", type(e).__name__)
 
         # group voice chats: service messages "voice chat started / ended", "X invited Y to the voice chat",
         # conference call invites. A separate handler group: py-tgcalls' own raw handler keeps running.
