@@ -75,6 +75,16 @@ def make_app(svc: Service, token: str) -> web.Application:
     async def h_message(request):
         return web.json_response(await svc.send_message(text_of(await body(request))))
 
+    async def h_group_join(request):
+        d = await body(request)
+        chat = d.get("chat")
+        if isinstance(chat, bool) or not isinstance(chat, (int, str)) or not str(chat).strip():
+            raise ValueError("'chat' (chat id or @username) required")
+        return web.json_response(await svc.join_group_api(chat if isinstance(chat, int) else chat.strip()[:100]))
+
+    async def h_group_leave(request):
+        return web.json_response(await svc.leave_group())
+
     async def h_events(request):
         since = request.headers.get("Last-Event-ID") or request.query.get("since")
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
@@ -99,6 +109,7 @@ def make_app(svc: Service, token: str) -> web.Application:
         web.get("/status", h_status), web.post("/call", h_call), web.post("/say", h_say),
         web.post("/hangup", h_hangup), web.post("/busy", h_busy), web.post("/message", h_message),
         web.get("/events", h_events), web.post("/warm", h_warm), web.post("/shutdown", h_shutdown),
+        web.post("/group/join", h_group_join), web.post("/group/leave", h_group_leave),
     ])
     return app
 

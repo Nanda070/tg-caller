@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from .config import REC_CHANNELS, REC_RATE, Config, make_client
+from .groupcall import GroupEvent, parse_service_message
 from .lifecycle import safe_stop
 
 log = logging.getLogger("tgcall")
@@ -19,13 +20,21 @@ NO_ANSWER, DECLINED, ANSWERED = "no_answer", "declined", "answered"
 
 
 class Backend:
-    """Callbacks the service sets: on_incoming(uid), on_frame(uid, pcm), on_left(uid), on_stream_end(uid)."""
+    """Callbacks the service sets: on_incoming(uid), on_frame(uid, pcm), on_left(uid), on_stream_end(uid).
+
+    Group voice chats: on_group(GroupEvent) for voice chat service messages (started / ended / invited / conference
+    invite), on_group_frames(chat_id, [(ssrc, pcm), ...]) for the audio of a group call we are in (one stream per
+    speaker), on_participant(chat_id, user_id, action, ssrc) for joins/leaves (action: joined|left|kicked|updated)."""
 
     on_incoming: Callable[[int], Awaitable[None]]
     on_frame: Callable[[int, bytes], None]
     on_left: Callable[[int], None]
     on_stream_end: Callable[[int], None]
     on_text: Callable[[int, int, str], Awaitable[None]] | None = None  # (uid, message_id, text): private text in
+    on_group: Callable[[GroupEvent], Awaitable[None]] | None = None
+    on_group_frames: Callable[[int, list], None] | None = None
+    on_participant: Callable[[int, int, str, int], None] | None = None
+    me_id: int | None = None  # this account's user id (known after start)
 
     async def start(self) -> None: ...
     async def stop(self) -> None: ...
@@ -38,6 +47,9 @@ class Backend:
     async def leave(self, uid: int) -> None: ...
     async def decline(self, uid: int, busy: bool) -> None: ...
     async def send_text(self, uid: int, text: str) -> None: ...
+    async def resolve_chat(self, target: str | int) -> tuple[int, str, str]: ...  # (chat_id, title, username)
+    async def join_group(self, chat_id: int, wav: Path, conference: int | None = None) -> None: ...
+    async def group_participants(self, chat_id: int) -> list[tuple[int, int]]: ...  # [(user_id, ssrc)]
 
 
 def quick_stream(path: Path):
@@ -61,10 +73,11 @@ class PyTgBackend(Backend):
         self.app = None
         self.calls = None
         self._paused: set[int] = set()
+        self._groups: set[int] = set()  # chats whose audio goes to on_group_frames (group calls, conferences)
 
     async def start(self) -> None:
         from pytgcalls import PyTgCalls, filters
-        from pytgcalls.types import ChatUpdate, Device, Direction, StreamEnded, StreamFrames
+        from pytgcalls.types import ChatUpdate, Device, Direction, StreamEnded, StreamFrames, UpdatedGroupCallParticipant
 
         self.app = make_client(self.cfg)
         await self.app.start()
@@ -76,6 +89,7 @@ class PyTgBackend(Backend):
 
         @calls.on_update(filters.chat_update(ChatUpdate.Status.LEFT_CALL))
         async def _left(_, u: ChatUpdate):
+            self._groups.discard(u.chat_id)
             self.on_left(u.chat_id)
 
         @calls.on_update(filters.chat_update(ChatUpdate.Status.INCOMING_CALL))
@@ -87,11 +101,39 @@ class PyTgBackend(Backend):
         async def _frames(_, u: StreamFrames):
             if not (u.device & (Device.MICROPHONE | Device.SPEAKER)):
                 return
+            if u.chat_id in self._groups and self.on_group_frames is not None:
+                self.on_group_frames(u.chat_id, [(f.ssrc, f.frame) for f in u.frames])
+                return
             data = b"".join(f.frame for f in u.frames)
             if data:
                 self.on_frame(u.chat_id, data)
 
+        @calls.on_update(filters.call_participant())
+        async def _participant(_, u: UpdatedGroupCallParticipant):
+            if self.on_participant is not None:
+                p = u.participant
+                self.on_participant(u.chat_id, p.user_id, str(getattr(u.action, "name", u.action)).lower(), p.source)
+
         await calls.start()
+        self.me_id = getattr(getattr(self.app, "me", None), "id", None)
+
+        # group voice chats: service messages "voice chat started / ended", "X invited Y to the voice chat",
+        # conference call invites. A separate handler group: py-tgcalls' own raw handler keeps running.
+        from pyrogram.handlers import RawUpdateHandler
+        from pyrogram.raw.types import UpdateNewChannelMessage, UpdateNewMessage
+
+        async def _raw(_, update, users, chats):
+            if self.on_group is None or not isinstance(update, (UpdateNewMessage, UpdateNewChannelMessage)):
+                return
+            try:
+                ev = parse_service_message(update.message, chats)
+            except Exception as e:  # noqa: BLE001
+                log.debug("group event parse failed: %s", type(e).__name__)
+                return
+            if ev is not None:
+                asyncio.create_task(self._safe_group(ev))
+
+        self.app.add_handler(RawUpdateHandler(_raw), group=7)
 
         # AI Nanda text chat: private text messages to this account (the service keeps only the owner's)
         from pyrogram import filters as pf
@@ -108,6 +150,12 @@ class PyTgBackend(Backend):
             await self.on_incoming(uid)
         except Exception as e:  # noqa: BLE001
             log.warning("incoming handler failed: %s", type(e).__name__)
+
+    async def _safe_group(self, ev: GroupEvent) -> None:
+        try:
+            await self.on_group(ev)
+        except Exception as e:  # noqa: BLE001
+            log.warning("group event handler failed: %s", type(e).__name__)
 
     async def stop(self) -> None:
         if self.app is not None:
@@ -165,6 +213,7 @@ class PyTgBackend(Backend):
             log.warning("stop playback failed: %s", type(e).__name__)
 
     async def leave(self, uid: int) -> None:
+        self._groups.discard(uid)
         try:
             await self.calls.leave_call(uid)
         except Exception as e:  # noqa: BLE001
@@ -186,3 +235,30 @@ class PyTgBackend(Backend):
 
     async def send_text(self, uid: int, text: str) -> None:
         await self.app.send_message(uid, text)
+
+    async def resolve_chat(self, target: str | int) -> tuple[int, str, str]:
+        if isinstance(target, str) and target.lstrip("-").isdigit():
+            target = int(target)
+        chat = await self.app.get_chat(target)
+        return chat.id, chat.title or "", chat.username or ""
+
+    async def join_group(self, chat_id: int, wav: Path, conference: int | None = None) -> None:
+        """Join the chat's group call (never starts one) or, with `conference` (the invite message id), the
+        conference call a user invited us to in a private chat. The greeting plays as the first source."""
+        from pytgcalls.types import CallConfig, GroupCallConfig
+
+        self._groups.add(chat_id)
+        try:
+            if conference:
+                await self.calls.play(chat_id, quick_stream(wav), CallConfig(timeout=30, conference=conference))
+            else:
+                await self.calls.play(chat_id, quick_stream(wav), GroupCallConfig(auto_start=False))
+        except BaseException:
+            self._groups.discard(chat_id)
+            raise
+
+    async def group_participants(self, chat_id: int) -> list[tuple[int, int]]:
+        if chat_id > 0:
+            return []  # conference calls: py-tgcalls has no participant list for them
+        ps = await self.calls.get_participants(chat_id) or []
+        return [(p.user_id, p.source) for p in ps]
