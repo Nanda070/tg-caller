@@ -1,5 +1,8 @@
-"""Group voice chats: service-message parsing, owner gate, allowlist, audio mixing, speaker attribution."""
+"""Group voice chats: service-message parsing, owner gate, allowlist, audio mixing, speaker attribution, and the
+service state machine + API with a fake backend (no Telegram)."""
+import asyncio
 import unittest
+from unittest import mock
 
 import numpy as np
 from pyrogram.raw import types as rt
@@ -124,6 +127,193 @@ class BrainContextTest(unittest.TestCase):
         b2 = Brain(client=object())
         b2.set_group_context("")
         self.assertTrue(b2.call_block())  # default title
+
+
+from tests.test_service import TARGET, FakeBackend, ServiceTest, pcm  # noqa: E402
+
+CHAT = -1000000000055
+OWNER_SSRC, OTHER_SSRC = 1001, 2002
+assert TARGET == OWNER
+
+
+class FakeGroupBackend(FakeBackend):
+    def __init__(self):
+        super().__init__()
+        self.me_id = ME
+        self.parts = [(OWNER, OWNER_SSRC), (OTHER, OTHER_SSRC)]
+        self.join_error = None
+
+    async def resolve_chat(self, target):
+        if str(target) in ("@team", str(CHAT)):
+            return CHAT, "Team", "team"
+        if str(target) == "@someone":
+            return 444, "", "someone"
+        raise KeyError(target)
+
+    async def join_group(self, chat_id, wav, conference=None):
+        if self.join_error:
+            raise self.join_error
+        self.log.append(("join", chat_id, conference))
+
+    async def group_participants(self, chat_id):
+        return list(self.parts)
+
+
+class GroupServiceTest(unittest.IsolatedAsyncioTestCase):
+    asyncTearDown = ServiceTest.asyncTearDown
+    post = ServiceTest.post
+
+    async def asyncSetUp(self):
+        import tests.test_service as ts
+
+        with mock.patch.object(ts, "FakeBackend", FakeGroupBackend):  # ServiceTest.asyncSetUp builds the backend
+            await ServiceTest.asyncSetUp(self)
+        self.assertIsInstance(self.be, FakeGroupBackend)
+
+    def published(self, type_):
+        return [e for e in self.svc.hub._ring if e["type"] == type_]
+
+    def started(self, frm=OWNER, chat=CHAT, username="team"):
+        return gc.GroupEvent(gc.STARTED, chat, frm, username=username, title="Team")
+
+    def speak(self, ssrc, sec=1.0):
+        for chunk in (pcm(0.5, 100), pcm(sec, 6000), pcm(1.5, 100)):
+            for i in range(0, len(chunk), 1920):
+                frames = [(ssrc, chunk[i:i + 1920])]
+                if ssrc != OWNER_SSRC:
+                    frames.append((OWNER_SSRC, pcm(0.02, 50)))  # the owner is quiet meanwhile
+                self.be.on_group_frames(CHAT, frames)
+
+    async def test_owner_starts_voice_chat_bot_joins(self):
+        await self.be.on_group(self.started())
+        self.assertIn(("join", CHAT, None), self.be.log)
+        self.assertIn(("record", CHAT), self.be.log)
+        st = self.svc.status()
+        self.assertEqual(st["call"]["direction"], "group")
+        self.assertEqual(st["call"]["group"]["chat"], CHAT)
+        self.assertTrue(st["call"]["group"]["owner_present"])
+        self.assertEqual(st["call"]["group"]["participants"], 2)
+        j = self.published("group_call_joined")
+        self.assertEqual((j[0]["chat"], j[0]["via"]), (CHAT, "started"))
+        self.assertEqual(self.published("call_started")[0]["direction"], "group")
+        await self.be.on_group(self.started())  # the same event again: nothing new
+        self.assertEqual(len([x for x in self.be.log if x[0] == "join"]), 1)
+
+    async def test_not_the_owner_or_not_allowed(self):
+        await self.be.on_group(self.started(frm=OTHER))
+        self.assertIsNone(self.svc.call)
+        self.svc.cfg.group_chats = ["@other"]
+        await self.be.on_group(self.started())
+        self.assertIsNone(self.svc.call)
+        self.svc.cfg.group_chats = ["@team"]
+        await self.be.on_group(self.started())
+        self.assertIsNotNone(self.svc.call)
+
+    async def test_group_calls_off_and_busy(self):
+        self.svc.cfg.group_calls = False
+        await self.be.on_group(self.started())
+        self.assertIsNone(self.svc.call)
+        self.svc.cfg.group_calls = True
+        self.svc.set_busy(True)
+        await self.be.on_group(self.started())
+        self.assertIsNone(self.svc.call)
+        self.assertEqual(self.published("group_call_skipped")[0]["reason"], "busy mode is on")
+
+    async def test_invite_and_conference(self):
+        await self.be.on_group(gc.GroupEvent(gc.INVITED, CHAT, OWNER, invited=(OTHER,)))
+        self.assertIsNone(self.svc.call)
+        await self.be.on_group(gc.GroupEvent(gc.INVITED, CHAT, OWNER, invited=(ME,)))
+        self.assertIn(("join", CHAT, None), self.be.log)
+        await self.svc.leave_group()
+        await self.be.on_group(gc.GroupEvent(gc.CONFERENCE, OWNER, OWNER, message_id=42))
+        self.assertIn(("join", OWNER, 42), self.be.log)
+        self.assertEqual(self.svc.status()["call"]["group"]["via"], "conference")
+
+    async def test_owner_is_answered_others_only_by_name(self):
+        await self.be.on_group(self.started())
+        self.speak(OWNER_SSRC)
+        await asyncio.sleep(0.3)
+        tr = self.published("transcript")
+        self.assertEqual([e["text"] for e in tr], ["hello world"])
+        self.speak(OTHER_SSRC)
+        await asyncio.sleep(0.3)
+        self.assertEqual(len(self.published("transcript")), 1)  # not to the bot: not answered
+        self.assertEqual(self.published("group_transcript")[0]["speaker"], "other")
+        self.tr.transcribe = lambda audio: "AI Nanda, hello"
+        self.speak(OTHER_SSRC)
+        await asyncio.sleep(0.3)
+        tr = self.published("transcript")
+        self.assertEqual(len(tr), 2)
+        self.assertIn("AI Nanda, hello", tr[1]["text"])
+        self.assertNotEqual(tr[1]["text"], "AI Nanda, hello")  # marked as someone else
+
+    async def test_owner_leaves_bot_leaves(self):
+        await self.be.on_group(self.started())
+        self.be.on_participant(CHAT, OTHER, "left", OTHER_SSRC)
+        await asyncio.sleep(0.05)
+        self.assertIsNotNone(self.svc.call)
+        self.be.on_participant(CHAT, OWNER, "left", OWNER_SSRC)
+        await asyncio.sleep(0.05)
+        self.assertIsNone(self.svc.call)
+        self.assertIn(("leave", CHAT), self.be.log)
+        left = self.published("group_call_left")
+        self.assertEqual((left[0]["chat"], left[0]["reason"]), (CHAT, "owner_left"))
+        self.assertEqual(self.published("call_ended")[0]["chat"], CHAT)
+
+    async def test_call_ended_message_and_closed_call(self):
+        await self.be.on_group(self.started())
+        await self.be.on_group(gc.GroupEvent(gc.ENDED, CHAT, OTHER))
+        self.assertIsNone(self.svc.call)
+        self.assertNotIn(("leave", CHAT), self.be.log)  # the call is gone, nothing to leave
+        await self.be.on_group(self.started())
+        self.be.on_left(CHAT)
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.published("group_call_left")[-1]["reason"], "call_closed")
+
+    async def test_idle_timeout(self):
+        self.svc.cfg.group_idle_s = 0.2
+        await self.be.on_group(self.started())
+        await asyncio.sleep(0.6)
+        self.assertIsNone(self.svc.call)
+        self.assertEqual(self.published("group_call_left")[0]["reason"], "idle")
+
+    async def test_private_call_during_group_call_is_declined_busy(self):
+        await self.be.on_group(self.started())
+        await self.be.on_incoming(TARGET)
+        self.assertIn(("decline", TARGET, True), self.be.log)
+        self.assertEqual(self.svc.call.direction, "group")
+        self.assertEqual(self.published("incoming_declined")[0]["reason"], "in_call")
+        # and the other way: no group join while a private call is on
+        await self.svc.leave_group()
+        await self.be.on_incoming(TARGET)
+        await self.be.on_group(self.started())
+        self.assertEqual(self.svc.call.direction, "incoming")
+        self.assertEqual(self.published("group_call_skipped")[0]["reason"], "a call is already active")
+
+    async def test_join_failure(self):
+        self.be.join_error = RuntimeError("no call")
+        await self.be.on_group(self.started())
+        self.assertIsNone(self.svc.call)
+        self.assertEqual(self.published("group_call_left")[0]["reason"], "join_failed")
+
+    async def test_api_join_leave(self):
+        self.assertEqual((await self.post("/group/leave"))[0], 409)
+        self.assertEqual((await self.post("/group/join"))[0], 400)
+        self.assertEqual((await self.post("/group/join", chat=True))[0], 400)
+        self.assertEqual((await self.post("/group/join", chat="@nope"))[0], 404)
+        self.assertEqual((await self.post("/group/join", chat="@someone"))[0], 400)  # a user, not a group
+        self.svc.cfg.group_chats = ["-1"]
+        self.assertEqual((await self.post("/group/join", chat="@team"))[0], 403)
+        self.svc.cfg.group_chats = []
+        st, d = await self.post("/group/join", chat="@team")
+        self.assertEqual((st, d["chat"], d["owner_present"]), (200, CHAT, True))
+        st, d = await self.post("/group/join", chat=CHAT)
+        self.assertTrue(d["already"])
+        self.assertEqual((await self.post("/say", text="hi all"))[0], 200)
+        st, d = await self.post("/group/leave")
+        self.assertEqual(st, 200)
+        self.assertIsNone(self.svc.call)
+        self.assertEqual(self.published("group_call_left")[0]["reason"], "api")
 
 
 if __name__ == "__main__":

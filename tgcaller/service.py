@@ -21,6 +21,7 @@ from .config import (EXIT_ERROR, EXIT_NO_ANSWER, EXIT_OK, REC_CHANNELS, REC_RATE
                      preview)
 from . import lang
 from .brain import Brain, cut_mark
+from .groupcall import CONFERENCE, ENDED, GroupEvent, SpeakerLog, addressed, chat_allowed, mix_frames, owner_event
 from .stt import make_service_transcriber
 from .turntaking import goodbye, is_filler, is_stop, looks_unfinished, normalize, speech_chunks
 from .vad import FRAME_MS, BargeDetector, Segmenter
@@ -134,6 +135,21 @@ class Early:
 
 
 @dataclass
+class GroupState:
+    """A group voice chat (or a conference call) we are in: who is who, and whether the owner is there."""
+    chat_id: int
+    title: str
+    via: str  # started | invited | conference | api
+    speakers: SpeakerLog
+    joined_at: float = field(default_factory=time.time)
+    owner_present: bool = False
+    owner_seen: bool = False
+    refresh_at: float = 0.0  # last participant list refresh (unknown speaker)
+    pos: float = 0.0  # seconds of call audio received: the clock of `speakers` (frames may come in bursts)
+    utt_speaker: dict = field(default_factory=dict)  # utterance key -> "owner" | "other"
+
+
+@dataclass
 class Session:
     uid: int
     direction: str  # incoming | outgoing
@@ -171,6 +187,7 @@ class Session:
     play_name: str = ""  # its file
     heard: list = field(default_factory=list)  # everything the owner said (transcripts), for the /call result
     said: deque = field(default_factory=lambda: deque(maxlen=12))  # (time, text) we played: echo check
+    group: GroupState | None = None  # direction "group": a group voice chat / conference call
 
 
 class Service:
@@ -201,6 +218,10 @@ class Service:
         backend.on_left = self._on_left
         backend.on_stream_end = self._on_stream_end
         backend.on_text = self._on_text
+        backend.on_group = self._on_group
+        backend.on_group_frames = self._on_group_frames
+        backend.on_participant = self._on_participant
+        self._group_names = list(cfg.group_names) or [str(n) for n in lang.lst("service.group_names")]
 
     def _default_brain(self) -> Brain:
         if self._ac is None:
@@ -339,12 +360,20 @@ class Service:
             "busy_notify": self.busy_notify, "model_loaded": self.tr.loaded,
             "resident": self.resident, "warm": self.warm, "fast_mode": self.fast,
             "stt": getattr(self.tr, "name", self.cfg.stt_model), "voice": self.cfg.voice,
+            "group_calls": self.cfg.group_calls,
             "call": None if not c else {
                 "id": c.id, "direction": c.direction, "age_s": round(time.time() - c.started, 1),
                 "speaking": c.speaking, "listening": c.listen, "utterances": c.seq,
                 "barge_in": self.cfg.barge_in,
+                **({"group": self._group_status(c)} if c.group else {}),
             },
         }
+
+    @staticmethod
+    def _group_status(c: Session) -> dict:
+        g = c.group
+        return {"chat": g.chat_id, "title": g.title, "via": g.via, "owner_present": g.owner_present,
+                "participants": len(set(g.speakers.ssrc_user.values()))}
 
     def set_busy(self, on: bool, notify: bool | None = None) -> dict:
         was = self.busy
@@ -363,11 +392,15 @@ class Service:
     # ---- backend callbacks ----
     def _on_frame(self, uid: int, pcm: bytes) -> None:
         c = self.call
-        if not c or c.uid != uid or not c.listen or c.ended.is_set():
+        if not c or c.uid != uid or c.group is not None or not c.listen or c.ended.is_set():
             return
+        self._hear(c, pcm, pcm)
+
+    def _hear(self, c: Session, pcm: bytes, barge_pcm: bytes) -> None:
         if c.speaking:
             # Telegram does not send our own voice back: anything loud enough here is the owner
-            if c.barge.push(pcm) and self.cfg.barge_in and c.pending_cut is None:
+            # (in a group call barge_pcm is the owner's stream only, others do not cut the bot)
+            if c.barge.push(barge_pcm) and self.cfg.barge_in and c.pending_cut is None:
                 self._soft_cut(c)
         self._feed(c, pcm)  # always listening, also while the bot talks: his words are never lost
 
@@ -430,6 +463,10 @@ class Service:
         key = (seg.utt_no, seg.last_voiced)
         if c.early and c.early.key == key:
             c.early.final = True
+        if c.group is not None:  # who said it: the speakers' energy over this utterance's audio
+            g = c.group
+            end = g.pos - quiet
+            g.utt_speaker[key] = g.speakers.speaker(end - len(utt) / 16000, end)
         try:
             c.utt_q.put_nowait((utt, time.time(), key, quiet, cut))
         except asyncio.QueueFull:
@@ -465,7 +502,7 @@ class Service:
             log.info("early transcript is our own voice coming back (%r): ignored", preview(e.text, 30))
             e.text = ""
             return
-        if e.text and self.cfg.barge_in and is_stop(e.text):
+        if e.text and self.cfg.barge_in and is_stop(e.text) and self._owner_talking(c):
             if c.pending_cut is None and c.now is not None and c.speaking:
                 self._soft_cut(c)
             if c.pending_cut is not None:
@@ -576,6 +613,8 @@ class Service:
             if not cut.echo:
                 log.info("barge-in was our own voice coming back (%r): not him", preview(text, 30))
             cut.echo = True
+            return
+        if not self._owner_talking(c):
             return
         if is_stop(text):
             cut.stop_word = True
@@ -724,7 +763,159 @@ class Service:
     def _on_left(self, uid: int) -> None:
         c = self.call
         if c and c.uid == uid and not c.ended.is_set():
-            asyncio.get_event_loop().create_task(self._end(c, "remote_hangup"))
+            asyncio.get_event_loop().create_task(self._end(c, "call_closed" if c.group else "remote_hangup"))
+
+    # ---- group voice chats ----
+    def _owner_talking(self, c: Session) -> bool:
+        """Private call: always. Group call: the last ~1.5 s of voice is mostly the owner's."""
+        if c.group is None:
+            return True
+        g = c.group
+        return g.speakers.speaker(g.pos - 1.5, g.pos) == "owner"
+
+    def _on_group_frames(self, chat_id: int, frames: list) -> None:
+        c = self.call
+        if not c or c.group is None or c.uid != chat_id or not c.listen or c.ended.is_set():
+            return
+        pcm, energy = mix_frames(frames)
+        if not pcm:
+            return
+        g = c.group
+        g.pos += len(pcm) / (2 * REC_RATE)
+        g.speakers.add(energy, now=g.pos)
+        known = g.speakers.ssrc_user
+        if (known or chat_id < 0) and any(s not in known for s in energy) and time.time() - g.refresh_at > 5:
+            g.refresh_at = time.time()  # a speaker we do not know yet: reload the participant list
+            asyncio.get_event_loop().create_task(self._load_participants(c))
+        mine = g.speakers.owner_ssrcs
+        if mine:
+            own, _ = mix_frames([(s, d) for s, d in frames if s in mine])
+            own = own[:len(pcm)].ljust(len(pcm), b"\0")
+        else:
+            own = pcm
+        self._hear(c, pcm, own)
+
+    async def _load_participants(self, c: Session) -> None:
+        g = c.group
+        try:
+            ps = await self.be.group_participants(g.chat_id) or []
+        except Exception as e:  # noqa: BLE001
+            log.debug("group participants: %s", type(e).__name__)
+            return
+        g.speakers.ssrc_user = {ssrc: uid for uid, ssrc in ps}
+        g.owner_present = any(uid == self.target_id for uid, _ in ps)
+        g.owner_seen = g.owner_seen or g.owner_present
+
+    def _on_participant(self, chat_id: int, user_id: int, action: str, ssrc: int) -> None:
+        c = self.call
+        if not c or c.group is None or c.uid != chat_id or c.ended.is_set():
+            return
+        g = c.group
+        if action in ("left", "kicked"):
+            g.speakers.ssrc_user.pop(ssrc, None)
+            if user_id == self.target_id:
+                g.owner_present = False
+                log.info("group call: the owner left, leaving too")
+                asyncio.get_event_loop().create_task(self._end(c, "owner_left"))
+            elif self.be.me_id is not None and user_id == self.be.me_id:
+                asyncio.get_event_loop().create_task(self._end(c, "removed"))
+            return
+        g.speakers.ssrc_user[ssrc] = user_id
+        if user_id == self.target_id:
+            g.owner_present = g.owner_seen = True
+
+    async def _group_watch(self, c: Session) -> None:
+        """Leave after group_idle_s with nobody talking (and the bot silent)."""
+        step = min(5.0, max(0.05, self.cfg.group_idle_s / 4))
+        while not c.ended.is_set():
+            await asyncio.sleep(step)
+            if c.speaking or c.now is not None:
+                continue
+            last = max(c.last_voice, c.group.joined_at, c.play_t0)
+            if time.time() - last >= self.cfg.group_idle_s:
+                log.info("group call: nobody talked for %.0fs, leaving", self.cfg.group_idle_s)
+                asyncio.get_event_loop().create_task(self._end(c, "idle"))
+                return
+
+    async def _on_group(self, ev: GroupEvent) -> None:
+        """Voice chat service messages: join when the owner starts one / invites us / rings a conference call."""
+        if not self.cfg.group_calls:
+            return
+        what = owner_event(ev, self.target_id, self.be.me_id, self.cfg.group_chats)
+        if what == "leave":
+            c = self.call
+            if c and c.group and c.uid == ev.chat_id and not c.ended.is_set():
+                await self._end(c, "call_closed")
+            return
+        if what != "join":
+            if ev.kind != ENDED:
+                log.info("group voice chat event (%s) ignored: not the owner's, or the chat is not allowed", ev.kind)
+            return
+        log.info("group voice chat: the owner %s, joining", {"started": "started one", "invited": "invited us",
+                                                             "conference": "rings a conference call"}.get(ev.kind, ev.kind))
+        try:
+            await self.join_group(ev.chat_id, via=ev.kind, title=ev.title,
+                                  conference=ev.message_id if ev.kind == CONFERENCE else None)
+        except ApiError as e:
+            log.info("group voice chat not joined: %s", e.message)
+            self.hub.publish("group_call_skipped", chat=ev.chat_id, via=ev.kind, reason=e.message)
+
+    async def join_group_api(self, chat) -> dict:
+        """POST /group/join {chat}: a session asks to join a chat's group call (id or @username)."""
+        if self.target_id is None:
+            raise ApiError(503, "service not ready")
+        try:
+            chat_id, title, username = await self.be.resolve_chat(chat)
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(404, f"chat not found: {type(e).__name__}")
+        if not chat_allowed(GroupEvent("api", chat_id, None, username=username), self.cfg.group_chats):
+            raise ApiError(403, "chat not in group_chats")
+        if chat_id > 0:
+            raise ApiError(400, "not a group chat")
+        return await self.join_group(chat_id, via="api", title=title)
+
+    async def join_group(self, chat_id: int, via: str, title: str = "", conference: int | None = None) -> dict:
+        if self.target_id is None:
+            raise ApiError(503, "service not ready")
+        c0 = self.call
+        if c0 and c0.group and c0.uid == chat_id and not c0.ended.is_set():
+            return {"ok": True, "already": True, "call_id": c0.id, "chat": chat_id}
+        if self._call_lock.locked() or self.call:
+            raise ApiError(409, "a call is already active")
+        if self.busy:
+            raise ApiError(409, "busy mode is on")
+        g = GroupState(chat_id, title, via, SpeakerLog(self.target_id, keep_s=max(60.0, self.cfg.max_utt_s * 2)))
+        c = self._new_session(chat_id, "group", group=g)
+        if c.brain is not None and hasattr(c.brain, "set_group_context"):
+            c.brain.set_group_context(title)
+        self.call = c
+        self._models_up()
+        self.hub.publish("call_started", call_id=c.id, direction="group", chat=chat_id)
+        try:
+            text = lang.t("service.group_greeting")
+            greet, _ = await tts.phrase(text, self.cfg.voice, lead=0.3)
+            c.said.append((time.time(), text))
+            await self.be.join_group(chat_id, greet, conference)
+            await self.be.start_record(chat_id)
+        except Exception as e:  # noqa: BLE001
+            log.warning("group call join failed: %s", type(e).__name__)
+            await self._end(c, "join_failed")
+            raise ApiError(502, f"join failed: {type(e).__name__}")
+        await self._load_participants(c)
+        c.last_voice = time.time()
+        self._run_loops(c)
+        c.tasks.append(asyncio.create_task(self._group_watch(c)))
+        log.info("group call joined (%s), call %s, owner %s", via, c.id, "there" if g.owner_present else "not seen yet")
+        self.hub.publish("group_call_joined", call_id=c.id, chat=chat_id, title=title, via=via,
+                         owner_present=g.owner_present)
+        return {"ok": True, "call_id": c.id, "chat": chat_id, "owner_present": g.owner_present}
+
+    async def leave_group(self) -> dict:
+        c = self.call
+        if not c or c.group is None:
+            raise ApiError(409, "not in a group call")
+        await self._end(c, "api")
+        return {"ok": True, "call_id": c.id}
 
     async def _on_incoming(self, uid: int) -> None:
         if uid != self.target_id:  # strangers: decline silently, leak nothing
@@ -832,6 +1023,18 @@ class Service:
             if cut is not None:
                 self._resume(c, cut, "not speech")
             return
+        if c.group is not None:
+            who = c.group.utt_speaker.pop(key, "owner")
+            if who != "owner":
+                drop_spec()
+                if not addressed(text, self._group_names):
+                    if cut is not None:
+                        self._resume(c, cut, "someone else talking")
+                    log.info("group call: someone else, not to the bot: %r", preview(text, 30))
+                    self.hub.publish("group_transcript", call_id=c.id, text=text, speaker="other")
+                    return
+                log.info("group call: someone else called the bot by name")
+                text = lang.t("brain.group_other", text=text)
         filler = is_filler(text)
         if cut is not None and (cut.stop_word or is_stop(text)) and len(text.split()) <= 3:
             drop_spec()
@@ -1139,7 +1342,7 @@ class Service:
         for t in (c.filler_task, c.carry_task, c.pending_cut.task if c.pending_cut else None):
             if t:
                 t.cancel()
-        if reason != "remote_hangup":
+        if reason not in ("remote_hangup", "call_closed", "removed"):
             await self.be.leave(c.uid)
         for t in c.tasks:
             t.cancel()
@@ -1148,6 +1351,9 @@ class Service:
         dur = round(time.time() - c.started, 1)
         log.info("call ended: %s (%ss)", reason, dur)
         extra = self._call_result(c) if c.direction == "outgoing" and c.listen else {}
+        if c.group is not None:
+            extra["chat"] = c.group.chat_id
+            self.hub.publish("group_call_left", call_id=c.id, chat=c.group.chat_id, reason=reason, duration_s=dur)
         self.hub.publish("call_ended", call_id=c.id, reason=reason, duration_s=dur, utterances=c.seq, **extra)
         c.early = None
         if self.call is None:
