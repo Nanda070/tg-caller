@@ -67,6 +67,10 @@ class Config:
     brain_model: str = "claude-haiku-5-5"
     brain_max_tokens: int = 220
     brain_history: int = 24  # messages kept per call
+    group_calls: bool = True  # join group voice chats the owner starts or invites this account into
+    group_chats: list = field(default_factory=list)  # allowlist: chat ids / usernames; empty = any group
+    group_idle_s: float = 600.0  # leave a group call after this long with nobody talking
+    group_names: list = field(default_factory=list)  # names others use to address the bot; empty = language pack
 
 
 FEMALE_VOICES = {"xenia", "kseniya", "baya", "irina", "ru-ru-svetlananeural", "ru-ru-dariyaneural", "ekaterina",
@@ -146,6 +150,17 @@ def _bool(v: str) -> bool:
     return str(v).strip().lower() not in ("0", "false", "no", "off", "")
 
 
+def _list(file: dict, key: str) -> list:
+    """env VAR (comma-separated) > config.toml list (or comma-separated string) > []."""
+    v = os.getenv(key.upper(), "").strip()
+    if not v:
+        fv = file.get(key)
+        if isinstance(fv, list):
+            return [str(x).strip() for x in fv if str(x).strip()]
+        v = str(fv or "")
+    return [x.strip() for x in v.split(",") if x.strip()]
+
+
 def load_config(need_api: bool = True) -> Config:
     load_dotenv(ROOT / ".env")
     api_id = os.getenv("TG_API_ID", "").strip()
@@ -191,6 +206,10 @@ def load_config(need_api: bool = True) -> Config:
         brain_model=_pick(fs, "brain_model", "claude-haiku-5-5"),
         brain_max_tokens=int(_num(_pick(fs, "brain_max_tokens", "220"), "BRAIN_MAX_TOKENS")),
         brain_history=int(_num(_pick(fs, "brain_history", "24"), "BRAIN_HISTORY")),
+        group_calls=_bool(_pick(fs, "group_calls", "true")),
+        group_chats=_list(fs, "group_chats"),
+        group_idle_s=_num(_pick(fs, "group_idle_s", "600"), "GROUP_IDLE_S"),
+        group_names=_list(fs, "group_names"),
         busy_text=os.getenv("BUSY_TEXT", "").strip(),
         busy_notify=os.getenv("BUSY_NOTIFY", "").strip().lower() in ("1", "true", "yes"),
     )

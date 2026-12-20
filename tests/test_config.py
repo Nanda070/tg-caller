@@ -52,6 +52,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((c.stt_backend, c.stt_device, c.stt_resident, c.early_stt_s, c.voice),
                          ("faster-whisper", "cpu", False, 0.0, "piper:dmitri"))
 
+    def test_group_settings(self):
+        c = self.load(BASE)
+        self.assertTrue(c.group_calls)
+        self.assertEqual((c.group_chats, c.group_names, c.group_idle_s), ([], [], 600.0))
+        toml = 'group_calls = false\ngroup_chats = [-100123, "@team"]\ngroup_idle_s = 60\ngroup_names = ["bot"]\n'
+        c = self.load(BASE, toml)
+        self.assertEqual((c.group_calls, c.group_chats, c.group_idle_s, c.group_names),
+                         (False, ["-100123", "@team"], 60.0, ["bot"]))
+        c = self.load({**BASE, "GROUP_CHATS": "-1, @x ,"}, toml)
+        self.assertEqual(c.group_chats, ["-1", "@x"])
+
     def test_bad_number(self):
         with self.assertRaises(config.ConfigError):
             self.load({**BASE, "SILENCE_S": "abc"})
