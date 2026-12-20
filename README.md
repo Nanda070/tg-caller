@@ -131,15 +131,27 @@ Authentication: `Authorization: Bearer <token>`; port and token are in `run/serv
 |:--|:--|
 | `POST /call {text, listen?, timeout?, repeat?, voice?, wait?}` | outgoing call; `listen:true` keeps it open for a conversation |
 | `POST /say {text}` | speak into the current call (queued) |
-| `POST /hangup` | hang up |
+| `POST /hangup` | hang up (a group call too) |
+| `POST /group/join {chat}` | join the group voice chat of `chat` (id or `@username`); see [Group voice chats](#group-voice-chats) |
+| `POST /group/leave` | leave the current group voice chat |
 | `POST /warm {on}` | keep models loaded (`on:false` releases them in light mode) |
 | `POST /shutdown` | stop the service |
-| `GET /status` | busy?, current call, model loaded? |
+| `GET /status` | busy?, current call (`direction: group` + `group: {chat, title, via, owner_present, participants}` in a group call), model loaded? |
 | `POST /busy {on, notify?}` | busy mode: incoming calls are declined; `notify:true` sends a short text (`BUSY_TEXT`, at most once a minute) |
 | `POST /message {text}` | send a text message to the target |
-| `GET /events` | SSE: `call_started`, `transcript`, `reply`, `task`, `latency`, `call_ended`, `busy`, `incoming_declined`, `say_queued`, `barge_in`, `barge_latency`, `barge_resumed`, `barge_cut`, `merged`, `backchannel`, `tg_text` |
+| `GET /events` | SSE: `call_started`, `transcript`, `reply`, `task`, `latency`, `call_ended`, `busy`, `incoming_declined`, `say_queued`, `barge_in`, `barge_latency`, `barge_resumed`, `barge_cut`, `merged`, `backchannel`, `tg_text`, `group_call_joined`, `group_call_left`, `group_call_skipped`, `group_transcript` |
 
 **Incoming calls:** only calls from `TG_TARGET` are accepted (everything else is silently declined). After answering, the bot says a short greeting, then loops: record your voice → end of turn → GigaAM transcript → `transcript` event → answer (fast mode or `/say`) spoken with the local voice. If there is no answer for 6 s it says "one second" once.
+
+### Group voice chats
+
+The service also takes part in Telegram group voice chats (video chats in groups and supergroups) and in conference calls (Telegram's "group calls" started from a private chat), with the same voice loop as a private call (listen → GigaAM → brain → voice, same pause, voice and turn-taking).
+
+- **When it joins.** Only for the owner (`TG_TARGET`, the same check as for private calls): the owner starts a voice chat in a group this account is in, invites this account into a running voice chat ("Invite to voice chat"), or sends this account a conference call invite. Anybody else starting or inviting is ignored. With `group_chats` set, only those groups count (ids like `-1001234567890` or `@usernames`); empty = any group. A session can also ask it to join: `POST /group/join {"chat": "@group"}` (the `group_chats` allowlist applies there too). The bot never starts a voice chat itself.
+- **Who it answers.** Telegram sends one audio stream per speaker; the service mixes them for listening and checks who spoke each phrase (the participant list maps streams to users). The owner's phrases are answered as usual. Somebody else is answered only when the phrase names the bot (`group_names`, default from the language pack `service.group_names`), and the brain gets it marked as someone else's line; other people's talk is only published as `group_transcript`. Only the owner's voice can interrupt the bot (barge-in) or say "stop". In a conference call there is no participant list, so every voice counts as the owner's.
+- **When it leaves.** The owner leaves the voice chat, the voice chat ends, the bot is removed, nobody talked for `group_idle_s` (default 10 min), `POST /group/leave` or `/hangup`, or the owner says goodbye (the brain hangs up as in a private call).
+- **Events.** `call_started` (`direction: group`, `chat`), `group_call_joined {call_id, chat, title, via, owner_present}`, then the usual `transcript` / `reply` / `task`, and at the end `group_call_left {call_id, chat, reason, duration_s}` plus `call_ended` (with `chat`). Reasons: `owner_left`, `call_closed`, `removed`, `idle`, `api`, `bot_hangup`, `join_failed`. A join that did not happen (another call on, busy mode) is `group_call_skipped {chat, via, reason}`.
+- **One call at a time.** While the bot is in a group call, a private call from the owner is declined as busy (`incoming_declined` with `reason: in_call`), the same as during any other call: hang up the group call first (say bye, or leave the voice chat). While a private call is on, a group voice chat is not joined (`group_call_skipped`). In busy mode group voice chats are not joined either.
 
 ## Control panel
 
@@ -203,6 +215,10 @@ Secrets are **only** in `.env`: `TG_API_ID`, `TG_API_HASH`, `TG_TARGET`, `ANTHRO
 | `brain_model` / `brain_max_tokens` | `claude-haiku-5-5` / `220` | fast-assistant model and reply cap |
 | `[tts_rates]` | | per-voice rate table, e.g. `"silero:eugene" = "-5%"` |
 | `busy_text`, `busy_notify` | | see `/busy` |
+| `group_calls` | `true` | join the owner's group voice chats / conference calls, see [Group voice chats](#group-voice-chats) |
+| `group_chats` | `[]` | allowlist of groups (ids or `@usernames`; env: comma-separated); empty = any group the owner starts the call in or invites the bot to |
+| `group_idle_s` | `600` | leave a group call after this long with nobody talking |
+| `group_names` | `[]` | names that address the bot in a group call (case and punctuation ignored); empty = language pack `service.group_names` |
 
 AI Nanda settings: `ainanda.toml` (copy `ainanda.example.toml`); Sans: `sans.toml` (copy `sans.example.toml`). See the docs. `ainanda-serve` warns clearly if `ainanda.toml` is missing, and `AINANDA_CONFIG` / `SANS_CONFIG` point to a different file. All three local config files are gitignored because they hold your personal ids and paths.
 

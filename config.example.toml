@@ -48,6 +48,13 @@ fast_mode = "auto"                 # auto: on if ANTHROPIC_API_KEY is set; off: 
 brain_model = "claude-haiku-5-5"
 brain_max_tokens = 220
 
+# Group voice chats (README, "Group voice chats"): the bot joins a voice chat the owner starts in a group this account
+# is in, or invites it to, and talks there like in a private call (answers the owner; others only when they name it).
+group_calls = true
+group_chats = []                   # allowlist: [-1001234567890, "@mygroup"]; empty = any group
+group_idle_s = 600                 # leave after this long with nobody talking
+group_names = []                   # names others use to address the bot; empty = language pack service.group_names
+
 # Speed of individual voices (overrides tts_rate). This table must stay at the end of the file.
 [tts_rates]
 "silero:eugene" = "-20%"           # eugene at +0% speaks ~8 syllables/s (normal 5-6), at -20% ~6.9
