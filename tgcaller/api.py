@@ -48,7 +48,8 @@ def make_app(svc: Service, token: str) -> web.Application:
         d = await body(request)
         r = await svc.start_call(
             text_of(d), repeat=int(d.get("repeat", 1)), voice=d.get("voice"), timeout=int(d.get("timeout", 30)),
-            listen=bool(d.get("listen", False)), wait=bool(d.get("wait", False)))
+            listen=bool(d.get("listen", False)), wait=bool(d.get("wait", False)),
+            caller=str(d.get("caller") or "")[:80])
         return web.json_response(r)
 
     async def h_say(request):

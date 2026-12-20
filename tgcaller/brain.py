@@ -61,6 +61,22 @@ def is_repeat(sentence: str, said: list[str], threshold: float = 0.88) -> bool:
             return True
     return False
 
+def answer_tool() -> dict:
+    return {
+        "name": "record_answer",
+        "description": lang.t("brain.answer_desc"),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["yes", "later", "no", "question", "other"],
+                         "description": lang.t("brain.answer_kind")},
+                "summary": {"type": "string", "description": lang.t("brain.answer_summary")},
+            },
+            "required": ["kind", "summary"],
+        },
+    }
+
+
 def task_tool() -> dict:
     return {
         "name": "dispatch_task",
@@ -148,6 +164,25 @@ class Brain:
         self.last_first_token_s: float | None = None
         self.dispatched = 0  # tasks handed to the session in this call
         self._owner_said: list[str] = []
+        self.call_purpose = ""  # outgoing call: the opening text the session asked to say (what the call is about)
+        self.call_caller = ""
+        self.answer: dict | None = None  # {"kind", "summary"}: the owner's answer to the call's purpose
+
+    def set_call_context(self, purpose: str, caller: str = "") -> None:
+        """This call was started by a session (/call): the opening text is the call's purpose and the brain speaks
+        for that session. The opening counts as already said (the repeat filter) and as the context of every turn."""
+        self.call_purpose, self.call_caller = purpose.strip(), caller.strip()
+        self.answer = None
+        if self.call_purpose:
+            self.said.append(self.call_purpose)
+
+    def call_block(self) -> str:
+        if not self.call_purpose:
+            return ""
+        return lang.t("brain.call_ctx", purpose=self.call_purpose, caller=self.call_caller or lang.t("brain.caller_default"))
+
+    def answer_tools(self) -> list[dict]:
+        return [answer_tool()] if self.call_purpose else []
 
     @property
     def client(self):
@@ -170,7 +205,7 @@ class Brain:
     def snapshot(self) -> tuple:
         """State before a turn, to drop a speculative turn that turned out wrong."""
         return (list(self.messages), list(self._pending_tool_results), list(self._notes), list(self.said),
-                self.dispatched, list(self._owner_said))
+                self.dispatched, list(self._owner_said), self.answer)
 
     def restore(self, snap: tuple) -> None:
         self.messages, self._pending_tool_results, self._notes = list(snap[0]), list(snap[1]), list(snap[2])
@@ -178,6 +213,8 @@ class Brain:
             self.said = list(snap[3])
         if len(snap) > 5:
             self.dispatched, self._owner_said = snap[4], list(snap[5])
+        if len(snap) > 6:
+            self.answer = snap[6]
 
     def unsay(self, texts) -> None:
         """Sentences that were generated but never played (cut off): he did not hear them."""
@@ -255,6 +292,10 @@ class Brain:
                         else:
                             res = lang.t("brain.callback_nothing")
                         tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": res})
+                    elif b.name == "record_answer" and self.call_purpose:
+                        inp = b.input or {}
+                        self.answer = {"kind": str(inp.get("kind") or "other"), "summary": str(inp.get("summary") or "").strip()}
+                        tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": lang.t("brain.answer_result")})
                     elif b.name == "hang_up":
                         if on_hangup is not None:
                             await on_hangup()
@@ -307,10 +348,11 @@ class Brain:
 
     def turn_system(self):
         """System prompt for this turn: a string or a list of text blocks."""
-        return self.system
+        blk = self.call_block()
+        return f"{self.system}\n\n{blk}" if blk else self.system
 
     def tools(self) -> list[dict]:
-        return [task_tool(), hangup_tool()]
+        return [task_tool(), *self.answer_tools(), hangup_tool()]
 
     def task_text(self, tool_input: dict) -> str:
         """What on_task gets for a dispatch_task call (the service publishes it as the `task` event)."""
