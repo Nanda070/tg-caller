@@ -328,7 +328,7 @@ Both need your own Discord bot tokens, kept in `.env` files outside the reposito
 ## Tests
 
 ```powershell
-uv run python -m unittest discover -s tests -t .      # offline: VAD, API, call logic with mock clients, turn-taking, AI Nanda, Sans
+uv run python -m unittest discover -s tests -t .      # offline: VAD, API, call logic with mock clients, group calls, turn-taking, AI Nanda, Sans
 cd channel && bun test.ts                              # channel protocol against a fake service
 cd ainanda-channel && bun test.ts
 ```
