@@ -144,7 +144,8 @@ def _event_line(ev: dict) -> dict | None:
                 "do": "no session of this project is open: start a NEW Claude desktop-app session in `path` with "
                       "`prompt` as its first message (start_session tool), then carry on with your own work"}
     if t == "followup":
-        return {"event": "followup", "relay_id": ev.get("relay_id"), "user": ev.get("author_name"), "text": ev.get("text")}
+        return {"event": "followup", "relay_id": ev.get("relay_id"), "user": ev.get("author_name"),
+                "is_owner": bool(ev.get("is_owner")), "text": ev.get("text")}
     if t == "peer":
         return {"event": "peer", "from": ev.get("from"), "from_project": ev.get("from_project"), "text": ev.get("text"),
                 "answer": f"ainanda send {ev.get('from')} \"...\""}

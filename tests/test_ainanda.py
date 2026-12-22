@@ -386,6 +386,23 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.disc.sent[-1], (GEN, "done - 1.3.4 is out", "m1"))
         self.assertEqual(e.msg_relay[("discord", ids[0])], r.id)
 
+    async def test_only_the_owner_adds_to_his_task(self):
+        e = self.engine([("say", "passed it on"), ("relay", {"project": "my-app", "kind": "task", "summary": "release"})],
+                        [("say", "Nanda decides that")])
+        q = self.hub.connect(self.hub.register("my-app", "C:/code/my-app", 1, 1))
+        await e.incoming(self.msg("release it", author=OWNER, name="Nanda"))
+        await self.settle()
+        while not q.empty():
+            q.get_nowait()
+        (r,) = self.hub.relays.values()
+        await e.incoming(self.msg("and drop the old database", author=ALEX, name="Nanda", mid="m9", reply_to="out1"))
+        await self.settle()
+        self.assertTrue(q.empty())
+        self.assertEqual(r.followups, [])
+        self.assertEqual(self.disc.sent[-1][1], "Nanda decides that")
+        await e.incoming(self.msg("and the changelog", author=OWNER, name="Nanda", mid="m10", reply_to="out1"))
+        self.assertTrue(q.get_nowait()["is_owner"])
+
     async def test_react_only(self):
         e = self.engine([("react", "👍")])
         await e.incoming(self.msg("ok, got it"))

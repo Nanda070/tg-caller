@@ -414,12 +414,12 @@ class Hub:
             if self.pick(p):
                 self.flush(p)
 
-    async def followup(self, r: Relay, text: str, author_name: str) -> None:
+    async def followup(self, r: Relay, text: str, author_name: str, is_owner: bool = False) -> None:
         """More words from the person about an open relay: same session, if it is still live."""
-        r.followups.append({"author": author_name, "text": text, "ts": self.now()})
+        r.followups.append({"author": author_name, "is_owner": is_owner, "text": text, "ts": self.now()})
         c = self.coords.get(r.coord_id)
         if r.status == "assigned" and c and self.is_live(c):
-            self._push(c, {"type": "followup", "relay_id": r.id, "author_name": author_name, "text": text})
+            self._push(c, {"type": "followup", "relay_id": r.id, "author_name": author_name, "is_owner": is_owner, "text": text})
         else:
             r.acked_by = ""   # new words: whoever takes it must see it again
             await self.route(r)
@@ -520,7 +520,7 @@ class Hub:
                 n = summary.strip()
                 r.summary += f"\n- {n}"
                 r.urgent = r.urgent or urgent
-                await self.followup(r, n, lang.t("hub.voice_author"))
+                await self.followup(r, n, lang.t("hub.voice_author"), is_owner=True)
                 return r, True
         r = self.new_relay(project=project, source="telegram_voice", chat_id="owner", message_id=call_key,
                            author_id=author_id, author_name="Nanda", is_owner=True, kind="task",
