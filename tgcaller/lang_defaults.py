@@ -58,6 +58,10 @@ So his replies are answers to THAT: a yes, "later", a no, a question about it, o
     "brain.words_re": r"[a-z0-9']+",
     "brain.ack_re": r"session|passing it|handing it|on it|say again|did not catch|bye|talk later",
     "brain.claim_re": r"passing it|handing it|passed it|handed it|sent it|sending it|throwing it|forwarding it",
+    # said while a lookup (web search) runs, and what is left of its result in the history
+    "brain.lookup_filler": ["Sec, let me look.", "Hang on, checking.", "One moment, looking it up."],
+    "brain.lookup_wait": ["Still looking.", "Another second."],
+    "brain.lookup_done": "(answered below)",
     "brain.callback_re": r"call me back|ring me back|call back",
     "brain.callback_result": "ok, he will be called back when the session answers",
     "brain.callback_nothing": "nothing was passed to the session in this call, so there is nothing to call back about",

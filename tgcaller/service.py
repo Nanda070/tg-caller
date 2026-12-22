@@ -549,6 +549,8 @@ class Service:
         while not c.say_q.empty():
             stash.append(c.say_q.get_nowait())
         turn = it.turn if it else next((x.turn for x in stash if x.turn), None)
+        if turn is None and self._looking(c):
+            turn = c.active  # right after "let me look": the search goes with it
         if turn is not None:
             turn.cut = True
         cut = c.pending_cut = Cut(turn, stash, time.time(), playing=None if before_play else it)
@@ -688,6 +690,12 @@ class Service:
         if c.active is t:
             c.active = None
         self.hub.publish("barge_cut", call_id=c.id, heard=heard)
+
+    @staticmethod
+    def _looking(c: Session) -> bool:
+        """The current reply waits for a web search and nothing of it is playing."""
+        return bool(getattr(c.brain, "looking", False) and c.active is not None and not c.active.cut
+                    and c.now is None and c.say_q.empty())
 
     def _merge_back(self, c: Session, a: Turn) -> None:
         a.merged = True
@@ -1036,6 +1044,10 @@ class Service:
                 log.info("group call: someone else called the bot by name")
                 text = lang.t("brain.group_other", text=text)
         filler = is_filler(text)
+        if cut is None and not filler and self._looking(c):
+            # he talks while the brain silently looks something up: an interruption like any other
+            log.info("he spoke during a lookup: dropped")
+            cut = c.pending_cut = Cut(c.active, [], time.time(), playing=None)
         if cut is not None and (cut.stop_word or is_stop(text)) and len(text.split()) <= 3:
             drop_spec()
             self._drop_cut(c, cut)  # a bare "stop"/"wait": shut up and listen, nothing to answer

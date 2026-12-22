@@ -9,7 +9,9 @@ Per-call history lives in memory only (one Brain per call).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+import random
 import re
 import time
 from typing import Awaitable, Callable
@@ -93,6 +95,7 @@ _END = re.compile(r"(?<=[.!?…])[\"')»]*(?:\s+|$)|\n+")
 _MD = re.compile(r"[*_`#>]+")
 _CLAUSE = re.compile(r"[,:;]\s+|\s+[-–—]\s+")
 AUTO_TASK_UTTERANCES = 2  # owner utterances that become the task text when the model forgot the tool
+LOOKUP_WAIT_S = 6.0  # a lookup is silent this long: say "still looking" once
 FIRST_CLAUSE_MIN = 12  # chars before a comma may end the first spoken chunk
 
 
@@ -167,6 +170,7 @@ class Brain:
         self.call_purpose = ""  # outgoing call: the opening text the session asked to say (what the call is about)
         self.call_caller = ""
         self.answer: dict | None = None  # {"kind", "summary"}: the owner's answer to the call's purpose
+        self.looking = False  # a lookup (web search) runs right now: nothing to say until it is done
         self.group_title: str | None = None  # set in a group voice chat (others may talk)
 
     def set_call_context(self, purpose: str, caller: str = "") -> None:
@@ -280,7 +284,7 @@ class Brain:
                     msg = await self._stream(kwargs, "", spoken, True, t0, on_sentence)
                 else:
                     raise
-            content, tool_results = [], []
+            content, tool_results, lookups = [], [], []
             for b in msg.content:
                 if b.type == "text":
                     if b.text:
@@ -305,6 +309,8 @@ class Brain:
                         inp = b.input or {}
                         self.answer = {"kind": str(inp.get("kind") or "other"), "summary": str(inp.get("summary") or "").strip()}
                         tool_results.append({"type": "tool_result", "tool_use_id": b.id, "content": lang.t("brain.answer_result")})
+                    elif b.name in self.lookup_tools:
+                        lookups.append(b)
                     elif b.name == "hang_up":
                         if on_hangup is not None:
                             await on_hangup()
@@ -312,6 +318,9 @@ class Brain:
                     else:
                         tool_results.append({"type": "tool_result", "tool_use_id": b.id,
                                              "content": lang.t("brain.unknown_tool"), "is_error": True})
+            if lookups:
+                content, tool_results = await self._answer_lookups(kwargs, content, tool_results, lookups, spoken,
+                                                                   t0, on_sentence)
         except BaseException:  # failed or cancelled (a dropped speculative turn): the turn did not happen
             self.restore(snap)
             raise
@@ -322,6 +331,43 @@ class Brain:
         self.messages.append({"role": "assistant", "content": content})
         self._pending_tool_results = tool_results
         return reply
+
+    async def _answer_lookups(self, kwargs, content, tool_results, lookups, spoken, t0, on_sentence):
+        """Run the lookups (a short phrase first, so the line is not silent) and stream the answer built on them.
+        That second reply cannot call tools (tool_choice none): text found on the web never starts a task, hangs up
+        or searches on. Afterwards the found text leaves the history; what was said stays."""
+        if not spoken:
+            await self._say(self._phrase("brain.lookup_filler"), spoken, on_sentence)
+        found = []
+        self.looking = True
+        try:
+            for b in lookups:
+                task = asyncio.ensure_future(self.lookup(b.name, b.input or {}))
+                try:
+                    done, _ = await asyncio.wait({task}, timeout=LOOKUP_WAIT_S)
+                    if not done:
+                        await self._say(self._phrase("brain.lookup_wait"), spoken, on_sentence)
+                    found.append({"type": "tool_result", "tool_use_id": b.id, "content": await task})
+                finally:
+                    task.cancel()
+        finally:
+            self.looking = False
+        self.messages.append({"role": "assistant", "content": content})
+        self.messages.append({"role": "user", "content": tool_results + found})
+        msg = await self._stream({**kwargs, "tool_choice": {"type": "none"}}, "", spoken, False, t0, on_sentence)
+        for r in found:
+            r["content"] = lang.t("brain.lookup_done")
+        return [{"type": "text", "text": b.text} for b in msg.content if b.type == "text" and b.text], []
+
+    async def _say(self, phrase: str, spoken: list[str], on_sentence) -> None:
+        spoken.append(phrase)
+        self.said.append(phrase)
+        await on_sentence(phrase)
+
+    def _phrase(self, key: str) -> str:
+        """One of the phrases, not the one said last."""
+        options = lang.lst(key)
+        return random.choice([p for p in options if p not in self.said[-6:]] or options)
 
     @staticmethod
     async def _publish(on_task, summary: str, extra: dict) -> None:
@@ -362,6 +408,12 @@ class Brain:
 
     def tools(self) -> list[dict]:
         return [task_tool(), *self.answer_tools(), hangup_tool()]
+
+    lookup_tools: tuple[str, ...] = ()  # tools answered within the same turn by `lookup`
+
+    async def lookup(self, name: str, tool_input: dict) -> str:
+        """Result of a lookup tool: a short text to answer from."""
+        raise NotImplementedError
 
     def task_text(self, tool_input: dict) -> str:
         """What on_task gets for a dispatch_task call (the service publishes it as the `task` event)."""

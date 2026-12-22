@@ -263,6 +263,40 @@ class BargeInTest(CallTest):
             await self.feed(0.4, 100)  # pause: early transcript "Stop." -> stop now
             await self.wait_for(lambda: ("stop", TARGET) in self.be.log, timeout=1)
 
+    async def _call_with_lookup(self):
+        """A call whose first reply says "Sec." and then searches for a long time."""
+        class Looker(Brain):
+            lookup_tools = ("web_search",)
+
+            async def lookup(self, name, tool_input):
+                await asyncio.sleep(30)
+
+        self.svc.call.brain = Looker(client=self.client)
+        await self.say(quiet=0.7)
+        await self.wait_for(lambda: "Sec." in SPOKEN)
+        await self.wait_for(lambda: self.svc._looking(self.svc.call))
+
+    async def test_he_talks_during_a_silent_search(self):
+        self.client.turns[:] = [tool_turn("Sec. ", "web_search", {"query": "q"}), text_turn("Vienna then. ")]
+        await self._call_with_lookup()
+        self.tr.texts = ["No, I meant the hospitals in Vienna."]
+        await self.feed(0.6, 6000)
+        await self.feed(0.8, 100)
+        await self.wait_for(lambda: "Vienna then." in SPOKEN)   # not after the search: right away
+        self.assertIn("Sec.", self.svc.call.brain.messages[1]["content"][0]["text"])
+        self.assertEqual(self.user_texts()[-1], "No, I meant the hospitals in Vienna.")
+
+    async def test_stop_during_a_silent_search(self):
+        self.client.turns[:] = [tool_turn("Sec. ", "web_search", {"query": "q"})]
+        await self._call_with_lookup()
+        self.tr.texts = ["Stop."]
+        await self.feed(0.5, 6000)
+        await self.feed(0.8, 100)
+        await self.wait_for(lambda: self.svc.call.active is None)
+        await asyncio.sleep(0.2)
+        self.assertEqual(len(self.client.calls), 1)             # dropped, nothing to answer
+        self.assertFalse(self.svc.call.brain.looking)
+
     async def test_lone_aga_resumes(self):
         self.client.turns[:] = [text_turn("First phrase. ", "Second phrase. ")]
         await self.say(quiet=0.7)
