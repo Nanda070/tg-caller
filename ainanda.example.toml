@@ -62,6 +62,18 @@ aliases = ["tg-caller", "calls", "ainanda", "ai nanda"]
 public_channels = ["200000000000000001", "200000000000000005", "200000000000000003", "200000000000000004"]
 bot_reply_limit = 4           # max replies to other bots per channel per 10 min (loop guard against another bot)
 
+# General questions ("when do hospitals in Budapest have lunch?") may be looked up on the web, in chats and in calls.
+# $10 per 1000 searches plus tokens: about 4 cents per searched answer in chats, 1-2 cents in a call.
+[ainanda.web]
+enabled = true                # false = no web search anywhere
+who = "everyone"              # "owner" = only your questions are searched. Its own looks at the chat never search
+per_answer = 3                # searches in one text answer (a call: at most 2)
+per_day = 100                 # searches per day, chats + calls; past it answers come from the model's own knowledge
+fetch = false                 # also open pages linked in the chat or in the results (more tokens, more untrusted text)
+# city = "Budapest"           # where "near me" is; all three optional
+# country = "HU"
+# timezone = "Europe/Budapest"
+
 [ainanda.coordinators]
 dead_after_s = 45             # no SSE connection this long -> session is gone
 idle_skip_s = 86400           # no activity this long -> skipped when routing

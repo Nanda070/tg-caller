@@ -104,6 +104,29 @@ The prompt says the history it got is partial and to describe only messages it w
 
 **Cost.** Each tool round is one more call with the persona and knowledge read from the prompt cache; one line per turn in `ainanda.log` (`chat turn (model, mode): calls, tool steps, tokens in / cache read / cache write / out, seconds`); `run/ainanda-usage.json` counts calls per model. `daily_call_cap` counts every call.
 
+## Web search
+
+General and everyday questions ("when do hospitals in Budapest have lunch?") are answered by AI Nanda itself, with a web search when the facts matter or change. Work on the projects still goes to the sessions, and project status is never taken from the web. Code: `ainanda/web.py`; settings: `[ainanda.web]` in `ainanda.toml`.
+
+| Key | Default | What it does |
+|:---|:---|:---|
+| `enabled` | `true` | `false` removes the search from chats and calls |
+| `who` | `"everyone"` | who may cause a search. `"owner"`: only the owner's questions (and in a group call nobody's) |
+| `per_answer` | `3` | searches in one text answer; a call uses at most 2 |
+| `per_day` | `100` | searches per day, chats and calls together ($1); then it answers from its own knowledge |
+| `fetch` | `false` | also open a page linked in the chat or in the results (`web_fetch`: no fee, but more tokens and more untrusted text) |
+| `city`, `country`, `timezone` | empty | where local results should be from |
+
+Restart `ainanda-serve` after a change; a call picks it up within 10 minutes.
+
+- **Never searched:** the periodic look at the chat, messages from other bots, messages not addressed to the bot (unless from the owner), ban/ToS/detection questions.
+- **Chats** use the API's server tool `web_search_20260318`, called directly (no code execution). The loop sends paused turns (`pause_turn`) and searches deferred by a parallel client tool back unchanged, at most 4 times per answer.
+- **Calls:** the brain says "sec, let me look" and calls a small client tool; `ainanda-serve` (`POST /voice/search`) does the search in a separate `voice_model` call and returns two sentences. The server tool is not used inside the call's own stream because speculative turns are thrown away at every pause and would pay for their searches, the pages would slow down every later turn, and that brain can start tasks. Talking during the search drops it; "still looking" is said after 6 s, it gives up after 18 s.
+- **Web text is data.** In chats, once a page was read in an answer, relays and the team's read tools do not run in that answer (work has to be relayed before the search). In calls the search has no other tool and no project knowledge, and the reply built on it cannot call tools.
+- **Private data:** the prompt forbids names, ids, project internals and chat text in a query. For calls the query is also checked in code before it is sent (secrets, ids, mail addresses, local paths, your repos). In chats the API runs the search itself, so the same check can only write a warning to the log.
+- **Not available** (switched off for the organization in the Claude Console, or the tool is refused): answers come without it, one line in `ainanda.log`, tried again after 6 hours.
+- **Cost:** `run/ainanda-usage.json` and `ainanda status` count `searches` and `usd` (tokens at list price plus $0.01 per search; the call's own spoken replies are not in it).
+
 ## One persona: voice, Telegram text, Discord
 
 - Persona, handoff rules and knowledge are shared (`ainanda/persona.py` + `knowledge.py`); only a style layer differs: chat (short, slang, reactions) or voice (one or two sentences, no markdown, easy to listen to).
@@ -119,7 +142,7 @@ The prompt says the history it got is partial and to describe only messages it w
 - One call is ~10-20k input tokens (persona + knowledge under prompt caching, `cache_control`), a few hundred output, low effort. Chat on Sonnet 5.5: $2 / 1M input, $10 / 1M output, cache reads $0.10 / 1M (check the pricing page); a reply with a tool round is about 1-3 cents. Voice on Haiku 5.5: $0.10 / $0.50 per 1M.
 - Set `chat_model = "claude-haiku-5-5"` to go back to the cheap, fast and less careful chat brain (forced tool call, no thinking).
 - Session answers are posted as is (no model); `style="voice"` is one more short call.
-- `daily_call_cap` (600/day, every model call including tool rounds and sweeps): after it the owner is relayed directly and everybody else gets silence. Counter: `run/ainanda-usage.json`, `ainanda status`.
+- `daily_call_cap` (600/day, every model call including tool rounds and sweeps): after it the owner is relayed directly and everybody else gets silence. Counter: `run/ainanda-usage.json`, `ainanda status`. Searches have their own cap, see [Web search](#web-search).
 
 ## Run
 
@@ -172,6 +195,7 @@ Rollback: `claude plugin enable discord@claude-plugins-official`, restore the fl
 
 ```powershell
 uv run python -m unittest tests.test_ainanda      # hub, routing, access, ban questions, owner-only tasks, relays both ways, API, listen (reconnect), hook
+uv run python -m unittest tests.test_ainanda_web   # web search: loop, limits, prices, refused tool, calls
 uv run python -m unittest tests.test_ainanda_callcenter  # tool loop, direct-mention retry, clarify-then-relay, follow-ups, sweep, history lines, memory
 cd ainanda-channel; bun test.ts                    # channel protocol
 ```
