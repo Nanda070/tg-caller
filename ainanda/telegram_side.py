@@ -203,7 +203,9 @@ class TelegramSide:
 
     # ---------- Platform interface ----------
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:
-        await self._api("POST", "/message", {"text": text[:4000]})
+        if files:
+            raise ValueError("files cannot be sent to Telegram; nothing was sent, repeat it without files")
+        await self._api("POST", "/message", {"text": text})   # tgcall-serve splits a long one
         self._hist.append(f"[{time.strftime('%H:%M')}] AI Nanda: {' '.join(text.split())[:300]}")
         self._n += 1
         return [f"tg-out-{self._n}"]

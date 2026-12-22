@@ -131,7 +131,7 @@ def make_app(svc: "Service", token: str) -> web.Application:
         d = await body(request)
         chat = need(d, "chat_id")
         if chat in ("telegram", "owner"):
-            ids = await svc.platform("telegram").send("owner", need(d, "text"))
+            ids = await svc.platform("telegram").send("owner", need(d, "text"), files=d.get("files") or None)
         else:
             ids = await svc.platform("discord").send(chat, need(d, "text"), reply_to=d.get("reply_to") or None,
                                                      files=d.get("files") or None)
