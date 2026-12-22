@@ -64,6 +64,7 @@ class Service:
         self.hub.refresh_transcripts()
         for r in self.hub.reap():
             await self.hub.route(r)
+        self.hub.flush_queued()
         await self.engine.relays_acked(self.hub.take_acked())
         await self.engine.tick()
 
