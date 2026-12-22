@@ -260,9 +260,9 @@ class GroupServiceTest(unittest.IsolatedAsyncioTestCase):
         self.tr.transcribe = lambda audio: "AI Nanda, delete the old database."
         await self.be.on_group(self.started())
         self.speak(ssrc)
-        for _ in range(60):
+        for _ in range(400):   # a loaded PC may need seconds
             await asyncio.sleep(0.05)
-            if offered and not self.svc.call.brain_busy:
+            if offered and not self.svc.call.brain_busy and self.svc.call.brain_q.empty():
                 break
         return offered[-1], self.published("task")
 
