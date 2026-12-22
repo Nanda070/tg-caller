@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import io
 import json
+import socket
 import tempfile
 import unittest
 from unittest import mock
@@ -20,6 +21,7 @@ from ainanda.gate import Gate, Incoming
 from ainanda.hub import Hub
 from ainanda.knowledge import Knowledge, phase2_tasks
 from ainanda.service import Service
+from ainanda.telegram_side import TelegramSide
 
 OWNER = "100000000000000001"
 ALEX = "100000000000000004"
@@ -485,6 +487,55 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         async with self.http.post(self.base + "/coord/reply", json={"relay_id": "nope", "text": "x"}) as r:
             self.assertEqual(r.status, 404)
         t.cancel()
+
+
+class TelegramDown(ApiTests):
+    """`ainanda post telegram` while tgcall-serve is off, with the serve.json a Windows restart leaves behind."""
+
+    async def post(self) -> tuple[int, dict]:
+        async with self.http.post(self.base + "/coord/post", json={"chat_id": "telegram", "text": "hi"}) as r:
+            return r.status, await r.json(content_type=None) if r.content_type == "application/json" else {}
+
+    def telegram(self, port: int | None) -> None:
+        f = Path(self.tmp.name) / "tgcall.json"
+        if port:
+            f.write_text(json.dumps({"port": port, "token": "t"}))
+        self.svc.platforms["telegram"] = TelegramSide(self.s, serve_file=f)
+
+    async def test_stale_serve_file(self):
+        with socket.socket() as sock:   # bound, not listening: nothing else can take the port, connects are refused
+            sock.bind(("127.0.0.1", 0))
+            self.telegram(sock.getsockname()[1])
+            status, d = await self.post()
+        self.assertEqual(status, 503)
+        self.assertIn("tgcall-serve is not running", d["error"])
+
+    async def test_no_serve_file(self):
+        self.telegram(None)
+        status, d = await self.post()
+        self.assertEqual(status, 503)
+        self.assertIn("tgcall-serve is not running", d["error"])
+
+    async def test_connection_lost_mid_request_is_not_called_off(self):
+        async def drop(reader, writer):
+            await reader.read(100)
+            writer.close()
+        srv = await asyncio.start_server(drop, "127.0.0.1", 0)
+        self.telegram(srv.sockets[0].getsockname()[1])
+        status, d = await self.post()
+        srv.close()
+        self.assertEqual(status, 503)
+        self.assertIn("may have gone through", d["error"])
+
+    async def test_unexpected_error_has_a_reason_and_is_logged(self):
+        with mock.patch.object(self.disc, "send", side_effect=OSError("boom")), self.assertLogs("ainanda", "ERROR"):
+            async with self.http.post(self.base + "/coord/post", json={"chat_id": "123", "text": "yo"}) as r:
+                self.assertEqual(r.status, 500)
+                self.assertEqual((await r.json())["error"], "OSError: boom")
+
+    async def test_unknown_path_stays_404(self):
+        async with self.http.get(self.base + "/nope") as r:
+            self.assertEqual(r.status, 404)
 
 
 class ListenCli(ApiTests):

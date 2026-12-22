@@ -28,6 +28,8 @@ STATE_FILE = RUN_DIR / "ainanda_telegram.json"   # {"last_ts": ts of the last tg
 FRESH_S = 120          # no saved state: only events this young count (the ring is old news)
 TASK_MAX_AGE_S = 3600  # saved state: voice tasks missed while we were down are still relayed
 CALL_EVENTS = ("call_started", "call_ended")
+NOT_RUNNING = ("tgcall-serve is not running, so no Telegram texts or calls; the owner starts it with the "
+               "\"Calls - on\" shortcut or `uv run tgcall-serve --resident` (it has no autostart)")
 
 
 def read_serve(path=TGCALL_SERVE_FILE) -> dict | None:
@@ -92,14 +94,20 @@ class TelegramSide:
     async def _api(self, method: str, path: str, body: dict | None = None) -> dict:
         info = read_serve(self.serve_file)
         if not info:
-            raise RuntimeError("tgcall-serve is not running")
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
-            async with sess.request(method, f"http://127.0.0.1:{info['port']}{path}", json=body,
-                                    headers={"Authorization": f"Bearer {info['token']}"}) as r:
-                d = await r.json(content_type=None)
-                if r.status >= 400 or (isinstance(d, dict) and d.get("ok") is False):
-                    raise RuntimeError(f"tgcall {path}: {d.get('error') if isinstance(d, dict) else r.status}")
-                return d
+            raise RuntimeError(NOT_RUNNING)
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as sess:
+                async with sess.request(method, f"http://127.0.0.1:{info['port']}{path}", json=body,
+                                        headers={"Authorization": f"Bearer {info['token']}"}) as r:
+                    d = await r.json(content_type=None)
+                    if r.status >= 400 or (isinstance(d, dict) and d.get("ok") is False):
+                        raise RuntimeError(f"tgcall {path}: {d.get('error') if isinstance(d, dict) else r.status}")
+                    return d
+        except aiohttp.ClientConnectorError:
+            # serve.json is there but nobody listens: Windows was shut down with the service on
+            raise RuntimeError(NOT_RUNNING) from None
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            raise RuntimeError(f"tgcall {path}: no answer ({type(e).__name__}); the request may have gone through") from e
 
     async def run(self) -> None:
         """Follow tgcall-serve's event stream forever (reconnects; waits while the service is down)."""
@@ -122,13 +130,13 @@ class TelegramSide:
         if not info:
             raise RuntimeError("no serve.json")
         q = "?since=0"   # always the whole ring: tgcall may have restarted (ids from 1); we dedupe by timestamp
-        log.info("telegram: following tgcall events (last handled ts %s)", self._last_ts)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_read=60)) as sess:
             async with sess.get(f"http://127.0.0.1:{info['port']}/events{q}",
                                 headers={"Authorization": f"Bearer {info['token']}"}) as r:
                 if r.status != 200:
                     raise RuntimeError(f"events HTTP {r.status}")
                 self.connected = True
+                log.info("telegram: following tgcall events (last handled ts %s)", self._last_ts)
                 first = not self._seen_stream
                 self._seen_stream = True
                 buf = ""
