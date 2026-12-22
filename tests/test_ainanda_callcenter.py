@@ -274,6 +274,17 @@ class FollowUps(Base):
         self.assertEqual(self.disc.sent[-1][1], "1.3.4 is out")
         self.assertEqual(e.tracks, {})
 
+    async def test_still_followed_after_a_restart(self):
+        e = self.engine()
+        r = self.hub.new_relay(project="my-app", source="discord", chat_id=GEN, message_id="m1", author_id=OWNER,
+                               author_name="Nanda", is_owner=True, kind="task", text="x", summary="x")
+        await self.hub.route(r)
+        e = self.engine()   # a new process with the relay loaded from its file
+        self.clock.t += self.s.nudge_after_s + 1
+        await e.followup_tick()
+        self.assertEqual(len(self.disc.sent), 1)
+        self.assertIn(r.id, self.disc.sent[0][1])
+
     async def test_queued_relay_nudge_says_so_and_caps(self):
         e, r = await self.owner_relay(with_session=False)
         self.disc.sent.clear()
@@ -338,6 +349,16 @@ class Sweep(Base):
         self.disc.add("2", OWNER, "someone should fix the build")
         await e.sweep(GEN)
         self.assertEqual(self.hub.relays, {})
+
+    async def test_message_waiting_for_its_answer_is_not_swept(self):
+        e = self.engine([("say", "yes")])
+        self.disc.add("1", ALEX, "hi")
+        await e.sweep(GEN)
+        self.disc.add("2", ALEX, "@bot is it ready?")
+        await e.incoming(self.msg("is it ready?", mid="2"))
+        await e.sweep(GEN)   # inside the debounce pause
+        await self.settle()
+        self.assertEqual([t for _, t, _ in self.disc.sent], ["yes"])
 
     async def test_off_when_interval_zero(self):
         self.s.sweep_interval_s = 0
