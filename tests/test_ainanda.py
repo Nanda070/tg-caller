@@ -599,6 +599,25 @@ class ListenCli(ApiTests):
                 self.assertEqual(len([k for k in self.svc.hub.coords if k.startswith("my-app")]), 1)
 
 
+class CliTimeout(unittest.TestCase):
+    """The service takes the request but answers too late (Discord is slow)."""
+
+    def setUp(self):
+        from ainanda import cli
+        self.cli = cli
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen()
+        self.addCleanup(srv.close)
+        p = mock.patch.object(cli, "serve_info", lambda: {"port": srv.getsockname()[1], "token": "t"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_is_a_clear_error(self):
+        with self.assertRaisesRegex(self.cli.CliError, "may have gone through"):
+            self.cli.call("POST", "/coord/reply", {}, timeout=0.2)
+
+
 class HookE2E(ApiTests):
     """The real hook.ts (bun) against the real API: session_start links, prompt/stop mark busy/idle."""
 

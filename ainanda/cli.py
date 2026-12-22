@@ -63,6 +63,9 @@ def call(method: str, path: str, body: dict | None = None, timeout: float = 30):
         raise CliError(f"HTTP {e.code}: {msg}")
     except urllib.error.URLError:
         raise CliError("ainanda-serve is not reachable (stale serve.json?)")
+    except OSError as e:  # TimeoutError while waiting for the answer, or the connection broke
+        raise CliError(f"no answer from ainanda-serve ({type(e).__name__}, {timeout:.0f} s limit); "
+                       "the request may have gone through: check before you repeat it")
 
 
 def claude_pid() -> int:
