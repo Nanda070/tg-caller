@@ -187,6 +187,42 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.svc.call)
         self.assertNotIn(("leave", TARGET), self.be.log)
 
+    async def _say_then_hangup(self, wait):
+        await self.be.on_incoming(TARGET)
+        self.assertEqual((await self.post("/say", text="The build is green"))[0], 200)
+        await asyncio.sleep(wait)
+        self.be.on_left(TARGET)
+        await asyncio.sleep(0.2)
+        return [x[2] for x in self.be.log if x[0] == "text"]
+
+    async def test_answer_he_did_not_hear_is_sent_as_text(self):
+        self.assertEqual(await self._say_then_hangup(0), ["The build is green"])
+
+    async def test_spoken_answer_is_not_sent_again(self):
+        self.assertEqual(await self._say_then_hangup(1.5), [])
+
+    async def test_say_while_it_rings_and_nobody_picks_up(self):
+        async def ring(uid, wav, timeout):
+            await asyncio.sleep(0.5)
+            return "no_answer"
+        with mock.patch.object(self.be, "place_call", ring):
+            t = asyncio.create_task(self.post("/call", text="hello", listen=True))
+            while self.svc.call is None:
+                await asyncio.sleep(0.01)
+            self.assertEqual((await self.post("/say", text="The build is green"))[0], 200)
+            await t
+        self.assertIn(("text", TARGET, "The build is green"), self.be.log)
+
+    async def test_he_calls_while_our_call_is_prepared(self):
+        async def slow_prepare(text, voice, repeat):
+            await self.be.on_incoming(TARGET)
+            return wav("call_t.wav"), 0.2
+        with mock.patch.object(tts, "prepare", slow_prepare):
+            _, d = await self.post("/call", text="hello", listen=True)
+        self.assertFalse(d["ok"])
+        self.assertEqual(self.svc.call.direction, "incoming")
+        self.assertNotIn(("place", TARGET), self.be.log)
+
     async def test_lost_connection_ends_the_call(self):
         async def hang(uid):
             await asyncio.sleep(60)
