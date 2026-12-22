@@ -118,7 +118,7 @@ class Skills:
                 lines.append(lang.t("skills.no_session", project=p))
             active = self.hub.pick(p)
             for c in coords:
-                state = lang.t("skills.busy") if c.busy else (lang.t("skills.working") if c.working(now, self.s)
+                state = lang.t("skills.busy") if c.in_turn(now) else (lang.t("skills.working") if c.working(now, self.s)
                                                               else lang.t("skills.idle", ago=_age(now - c.last_active)))
                 if c.connections == 0:
                     state += lang.t("skills.reconnecting")

@@ -30,6 +30,7 @@ from .session_info import describe, read_info, transcript_path
 log = logging.getLogger("ainanda")
 MISSED_KEEP_S = {"start_session": 600.0}   # how long an event waits for the session's listener; others: a day
 MISSED_MAX = 50
+BUSY_STALE_S = 1800.0      # no Stop hook comes after Esc or a crash: "busy" without any sign of life ends after this
 
 
 @dataclass
@@ -59,7 +60,7 @@ class Coord:
         return {
             "id": self.id, "project": self.project, "cwd": self.cwd, "name": self.name,
             "started": round(self.started), "session_id": self.session_id or None,
-            "connected": self.connections > 0, "busy": self.busy,
+            "connected": self.connections > 0, "busy": self.in_turn(now),
             "idle_s": round(now - self.last_active), "working": self.working(now, s),
             "title": self.title, "last_prompt": self.last_prompt, "pr": self.pr, "description": self.describe(now, s),
         }
@@ -69,7 +70,10 @@ class Coord:
                         short_id=(self.session_id or self.id)[-8:])
 
     def working(self, now: float, s: Settings) -> bool:
-        return self.busy or now - self.last_active < s.working_window_s
+        return self.in_turn(now) or now - self.last_active < s.working_window_s
+
+    def in_turn(self, now: float) -> bool:
+        return self.busy and now - self.last_active < BUSY_STALE_S
 
 
 @dataclass
@@ -326,7 +330,7 @@ class Hub:
         cands = [c for c in self.live(project) if c.id != exclude and now - c.last_active < self.s.idle_skip_s]
         if not cands:
             return None
-        return max(cands, key=lambda c: (c.working(now, self.s), c.busy, c.last_active, c.started))
+        return max(cands, key=lambda c: (c.working(now, self.s), c.in_turn(now), c.last_active, c.started))
 
     def sessions(self) -> list[dict]:
         now = self.now()

@@ -157,6 +157,20 @@ class ListenerGap(Base):
         self.assertEqual(self.drain(self.listen()[1]), [])
 
 
+class StaleBusy(Base):
+    async def test_interrupted_turn_does_not_stay_busy(self):
+        a, _ = self.listen()
+        b, _ = self.listen("my-app-bbbb", 22)
+        self.hub.activity(a.id, "prompt")   # then Esc: no Stop hook
+        self.clock.t += 1200
+        self.hub.touch(b)
+        self.assertEqual(self.hub.pick("my-app").id, a.id)   # a long tool run looks the same: still busy
+        self.clock.t += 700
+        self.hub.touch(b)
+        self.assertEqual(self.hub.pick("my-app").id, b.id)
+        self.assertFalse(a.public(self.clock.t, self.s)["busy"])
+
+
 class NothingStuck(Base):
     async def test_failed_rerouting_is_tried_again(self):
         a, qa = self.listen()
