@@ -411,6 +411,12 @@ class TelegramStream(unittest.IsolatedAsyncioTestCase):
         await t._stream_once()
         self.assertEqual([e["type"] for e in self.seen], ["tg_text"])
 
+    async def test_no_following_line_while_tgcall_is_off(self):
+        await self.runner.cleanup()   # serve.json stays, nothing listens
+        with self.assertNoLogs("ainanda", "INFO"):
+            with self.assertRaises(OSError):
+                await self.tg()._stream_once()
+
     async def test_handler_error_does_not_break_stream(self):
         self.events = [self.ev(1, "task", age=3, summary="a", call_id="c"), self.ev(2, "task", age=2, summary="b", call_id="c")]
         t = self.tg()
