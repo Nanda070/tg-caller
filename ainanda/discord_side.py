@@ -15,6 +15,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+import aiohttp
 import discord
 
 from .chat import humanize
@@ -27,6 +28,8 @@ from .gate import Gate, Incoming, load_access
 log = logging.getLogger("ainanda")
 
 VIEW_TTL_S = 600
+NET_ERRORS = (discord.HTTPException, aiohttp.ClientError, OSError, asyncio.TimeoutError)
+LOGIN_RETRY_S = (5.0, 60.0)     # first and longest pause
 MAX_LEN = 2000
 IMAGE_TYPES = {"image/png": "image/png", "image/jpeg": "image/jpeg", "image/jpg": "image/jpeg",
                "image/gif": "image/gif", "image/webp": "image/webp"}
@@ -153,7 +156,20 @@ class DiscordSide:
         token = secret(self.s.discord_env, "DISCORD_BOT_TOKEN")
         if not token:
             raise RuntimeError("DISCORD_BOT_TOKEN missing (discord_env in ainanda.toml)")
-        await self.client.start(token, reconnect=True)
+        # discord.py reconnects by itself only after the first login: at logon the network may not be up yet, and an
+        # error here would end the whole service
+        delay = LOGIN_RETRY_S[0]
+        while True:
+            try:
+                await self.client.login(token)
+                break
+            except discord.LoginFailure:
+                raise
+            except NET_ERRORS as e:
+                log.warning("discord: login failed (%s), again in %.0fs", type(e).__name__, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, LOGIN_RETRY_S[1])
+        await self.client.connect(reconnect=True)
 
     async def close(self) -> None:
         await self.client.close()
@@ -164,6 +180,7 @@ class DiscordSide:
         @c.event
         async def on_ready():
             log.info("discord: logged in as %s", c.user)
+            self._hist.clear()   # a new session (sleep, long network loss) has a gap: read the channels again
             self.ready.set()
 
         @c.event
@@ -394,27 +411,33 @@ class DiscordSide:
         await self.history(chat_id, 1)  # seeds the gateway-fed buffer
         a = int(after) if after else None
         return [{"id": str(mid), "author_id": aid, "is_bot": bot, "line": line}
-                for mid, aid, bot, line in self._hist[chat_id] if a is None or mid > a][-limit:]
+                for mid, aid, bot, line in self._hist.get(chat_id, ()) if a is None or mid > a][-limit:]
 
     @contextlib.asynccontextmanager
     async def typing(self, chat_id: str):
-        ch = await self._channel(chat_id)
+        t = None
         try:
-            async with ch.typing():
-                yield
-        except discord.HTTPException:
+            t = (await self._channel(chat_id)).typing()
+            await t.__aenter__()
+        except NET_ERRORS:
+            t = None   # only decoration
+        try:
             yield
+        finally:
+            if t is not None:
+                await t.__aexit__(None, None, None)
 
     async def history(self, chat_id: str, limit: int, before: str | None = None) -> list[str]:
         """Recent lines before `before` (the burst being answered). Seeded once by REST, then kept from the gateway."""
         if chat_id not in self._hist:
-            ch = await self._channel(chat_id)
             buf: deque = deque(maxlen=max(limit, 80))
             try:
+                ch = await self._channel(chat_id)
                 async for m in ch.history(limit=max(limit, 30) + 10):
                     buf.appendleft(self._entry(m))
-            except discord.HTTPException:
-                pass
+            except NET_ERRORS as e:
+                log.warning("history of %s not read: %s", chat_id, type(e).__name__)
+                return []   # not kept: the next message tries again
             self._hist[chat_id] = buf
         b = int(before) if before else None
         lines = [line for mid, _, _, line in self._hist[chat_id] if b is None or mid < b]
