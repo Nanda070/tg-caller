@@ -193,6 +193,7 @@ class Session:
     play_name: str = ""  # its file
     heard: list = field(default_factory=list)  # everything the owner said (transcripts), for the /call result
     said: deque = field(default_factory=lambda: deque(maxlen=12))  # (time, text) we played: echo check
+    orders: list = field(default_factory=list)  # /say texts: (text, its Items); not spoken to the end -> sent as text
     group: GroupState | None = None  # direction "group": a group voice chat / conference call
 
 
@@ -674,6 +675,7 @@ class Service:
             if t and not t.done():
                 t.cancel()
         for it in cut.stash:
+            it.done = True  # he stopped it himself: over
             if it.kind == "fut" and not it.payload.done():
                 it.payload.cancel()
         if c.brain is not None:
@@ -1233,10 +1235,11 @@ class Service:
         else:
             self.hub.publish("task", call_id=c.id, seq=seq, summary=summary)
 
-    def _enqueue_sentence(self, c: Session, text: str, turn: Turn | None = None) -> None:
+    def _enqueue_sentence(self, c: Session, text: str, turn: Turn | None = None) -> list[Item]:
         """Start TTS right away; the speaker awaits it in order (next sentence is synthesized while this one plays)."""
         if turn is not None and (turn.merged or turn.cut_text is not None):
-            return
+            return []
+        items = []
 
         async def synth(text: str):
             t0 = time.time()
@@ -1252,6 +1255,7 @@ class Service:
 
         for chunk in speech_chunks(text) or [text]:  # clause-size pieces: the bot can stop between them
             it = Item("fut", asyncio.create_task(synth(chunk)), 0.0, chunk, turn)
+            items.append(it)
             if turn is not None:
                 turn.queued += 1
             cut = c.pending_cut
@@ -1259,6 +1263,7 @@ class Service:
                 cut.stash.append(it)  # he is talking over this reply right now: keep it until we know
             else:
                 c.say_q.put_nowait(it)
+        return items
 
     def _arm_filler(self, c: Session) -> None:
         if c.filler_task:
@@ -1361,7 +1366,7 @@ class Service:
             raise ApiError(409, "no active call")
         if c.filler_task:
             c.filler_task.cancel()
-        self._enqueue_sentence(c, text)
+        c.orders.append((text, self._enqueue_sentence(c, text)))
         if c.brain:
             c.brain.note(text)
         self.hub.publish("say_queued", call_id=c.id, chars=len(text))
@@ -1405,6 +1410,13 @@ class Service:
                 self.tr.unload()  # gaming: VRAM back now
             elif not self.resident:
                 self._schedule_unload()  # light mode: RAM/VRAM back to baseline a bit after the call
+        unsaid = [text for text, items in c.orders if not all(it.done for it in items)]
+        if unsaid:  # the session was told "queued": he hung up (or never picked up) before he heard it
+            log.info("%d answer(s) not spoken to the end, sent as text", len(unsaid))
+            try:
+                await asyncio.wait_for(self.send_message("\n\n".join(unsaid)), LEAVE_TIMEOUT_S)
+            except Exception as e:  # noqa: BLE001
+                log.warning("unspoken answer not sent: %s", type(e).__name__)
 
     # ---- outgoing ----
     async def start_call(self, text: str, *, repeat: int = 1, voice: str | None = None, timeout: int = 30,
