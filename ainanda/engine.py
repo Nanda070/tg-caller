@@ -138,6 +138,11 @@ class Engine:
         if last.author_is_bot and not self._bot_budget_ok(last.chat_id):
             log.info("bot loop guard: silent in %s", last.chat_id)
             return Decision(skipped="bot loop")
+        def raw(why: str) -> Decision:
+            # no model for this one: the owner still gets through, in his own words, to the session
+            return Decision(relays=[{"project": p.default_project(last.chat_id), "kind": "task",
+                                     "summary": "\n".join(m.text for m in batch)}], skipped=why)
+
         async with self._locks[last.chat_id]:
             hist = await p.history(last.chat_id, self.s.history_messages, before=batch[0].message_id)
             opened = [f"{r.id}: {preview(r.summary, 120)}" for r in self.hub.open_relays()
@@ -157,19 +162,30 @@ class Engine:
             typing = p.typing(last.chat_id) if self.s.typing else contextlib.nullcontext()
             async with typing:
                 if self.brain.budget.allow():
-                    d = await self.brain.respond(turn)
+                    try:
+                        d = await self.brain.respond(turn)
+                    except Exception as e:  # noqa: BLE001
+                        if not is_owner:
+                            raise
+                        log.warning("no answer from the model, passing the owner's words on: %s: %s", type(e).__name__, e)
+                        d = raw("error")
+                    if is_owner and d.skipped == "refusal" and not (d.text or d.relays):
+                        d = raw("refusal")
                 elif is_owner:
-                    # out of model budget: the owner still gets through, raw, to the session
-                    d = Decision(relays=[{"project": turn.default_project, "kind": "task",
-                                          "summary": "\n".join(m.text for m in batch)}], skipped="budget")
+                    d = raw("budget")
                 else:
                     return Decision(skipped="budget")
                 if d.text and self.s.typing:
                     await asyncio.sleep(max(0.0, min(0.6 + len(d.text) / 40, 3.5) - (time.time() - t0)))
             sent: list[str] = []
             if d.text:
-                sent = await p.send(last.chat_id, d.text, reply_to=last.message_id if len(batch) > 1 or last.reply_to else None)
-                self._said[last.chat_id].append(d.text)
+                try:
+                    sent = await p.send(last.chat_id, d.text, reply_to=last.message_id if len(batch) > 1 or last.reply_to else None)
+                    self._said[last.chat_id].append(d.text)
+                except Exception as e:  # noqa: BLE001
+                    if not d.relays:
+                        raise
+                    log.warning("the line about the relay was not posted (%s), the relay goes on", type(e).__name__)
                 if last.author_is_bot:
                     self._bot_replies[last.chat_id].append(time.time())
             if d.react:
