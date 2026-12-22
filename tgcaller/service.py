@@ -785,6 +785,13 @@ class Service:
         g = c.group
         return g.speakers.speaker(g.pos - 1.5, g.pos) == "owner"
 
+    @staticmethod
+    def _has_others_words(c: Session, text: str) -> bool:
+        """The turn answers (also) somebody else in a group call: only the owner gives tasks. The mark is put there
+        by _handle_utt and stays with the words when phrases are merged."""
+        mark = lang.t("brain.group_other", text="\0").split("\0")[0].strip()
+        return c.group is not None and bool(mark) and mark in text
+
     def _on_group_frames(self, chat_id: int, frames: list) -> None:
         c = self.call
         if not c or c.group is None or c.uid != chat_id or not c.listen or c.ended.is_set():
@@ -896,7 +903,8 @@ class Service:
             raise ApiError(409, "a call is already active")
         if self.busy:
             raise ApiError(409, "busy mode is on")
-        g = GroupState(chat_id, title, via, SpeakerLog(self.target_id, keep_s=max(60.0, self.cfg.max_utt_s * 2)))
+        g = GroupState(chat_id, title, via, SpeakerLog(self.target_id, keep_s=max(60.0, self.cfg.max_utt_s * 2),
+                                                        listed=chat_id < 0))
         c = self._new_session(chat_id, "group", group=g)
         if c.brain is not None and hasattr(c.brain, "set_group_context"):
             c.brain.set_group_context(title)
@@ -1132,6 +1140,7 @@ class Service:
 
     async def _turn(self, c: Session, turn: Turn) -> None:
         snap = turn.snap = c.brain.snapshot()
+        c.brain.may_dispatch = may_dispatch = not self._has_others_words(c, turn.text)
 
         async def on_sentence(sent: str) -> None:
             if turn.committed:
@@ -1140,7 +1149,9 @@ class Service:
                 turn.held.append(("s", sent))
 
         async def on_task(summary: str, call_back: bool = False) -> None:
-            if turn.committed:
+            if not may_dispatch:
+                log.warning("group call: a task from somebody else, dropped: %r", preview(summary))
+            elif turn.committed:
                 self._publish_task(c, turn.seq, summary, call_back)
             else:
                 turn.held.append(("t", (summary, call_back)))

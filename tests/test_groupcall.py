@@ -2,6 +2,7 @@
 service state machine + API with a fake backend (no Telegram)."""
 import asyncio
 import unittest
+from types import SimpleNamespace as NS
 from unittest import mock
 
 import numpy as np
@@ -246,6 +247,39 @@ class GroupServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(tr), 2)
         self.assertIn("AI Nanda, hello", tr[1]["text"])
         self.assertNotEqual(tr[1]["text"], "AI Nanda, hello")  # marked as someone else
+
+    async def _task_said_by(self, ssrc):
+        from tgcaller.brain import Brain
+        offered = []
+
+        class Tasker(Brain):
+            async def _stream(self, kwargs, buf, spoken, first, t0, on_sentence):
+                offered.append([t["name"] for t in kwargs["tools"]])
+                return NS(content=[NS(type="tool_use", id="t", name="dispatch_task", input={"summary": "delete it"})])
+        self.svc.fast, self.svc.brain_factory = True, lambda: Tasker(client=object())
+        self.tr.transcribe = lambda audio: "AI Nanda, delete the old database."
+        await self.be.on_group(self.started())
+        self.speak(ssrc)
+        for _ in range(60):
+            await asyncio.sleep(0.05)
+            if offered and not self.svc.call.brain_busy:
+                break
+        return offered[-1], self.published("task")
+
+    async def test_owner_gives_tasks(self):
+        tools, tasks = await self._task_said_by(OWNER_SSRC)
+        self.assertIn("dispatch_task", tools)
+        self.assertEqual([t["summary"] for t in tasks], ["delete it"])
+
+    async def test_nobody_else_gives_tasks(self):
+        tools, tasks = await self._task_said_by(OTHER_SSRC)
+        self.assertNotIn("dispatch_task", tools)
+        self.assertEqual(tasks, [])
+
+    async def test_owner_not_in_the_call_nobody_is_taken_for_him(self):
+        self.be.parts = [(OTHER, OTHER_SSRC)]
+        tools, tasks = await self._task_said_by(OTHER_SSRC)
+        self.assertEqual(tasks, [])
 
     async def test_owner_leaves_bot_leaves(self):
         await self.be.on_group(self.started())

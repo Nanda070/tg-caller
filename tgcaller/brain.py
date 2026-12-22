@@ -94,6 +94,7 @@ def task_tool() -> dict:
 _END = re.compile(r"(?<=[.!?…])[\"')»]*(?:\s+|$)|\n+")
 _MD = re.compile(r"[*_`#>]+")
 _CLAUSE = re.compile(r"[,:;]\s+|\s+[-–—]\s+")
+TASK_TOOLS = ("dispatch_task", "callback_when_answered")
 AUTO_TASK_UTTERANCES = 2  # owner utterances that become the task text when the model forgot the tool
 LOOKUP_WAIT_S = 6.0  # a lookup is silent this long: say "still looking" once
 FIRST_CLAUSE_MIN = 12  # chars before a comma may end the first spoken chunk
@@ -171,6 +172,7 @@ class Brain:
         self.call_caller = ""
         self.answer: dict | None = None  # {"kind", "summary"}: the owner's answer to the call's purpose
         self.looking = False  # a lookup (web search) runs right now: nothing to say until it is done
+        self.may_dispatch = True  # False for a turn that answers somebody else in a group call: no tasks from it
         self.group_title: str | None = None  # set in a group voice chat (others may talk)
 
     def set_call_context(self, purpose: str, caller: str = "") -> None:
@@ -258,7 +260,8 @@ class Brain:
                       on_hangup: Callable[[], Awaitable[None]] | None = None) -> str:
         """Run one turn. Returns the full spoken text. Cancelling it leaves the history as it was."""
         snap = self.snapshot()
-        self._owner_said = (self._owner_said + [user_text.strip()])[-AUTO_TASK_UTTERANCES:]
+        if self.may_dispatch:
+            self._owner_said = (self._owner_said + [user_text.strip()])[-AUTO_TASK_UTTERANCES:]
         await self.before_turn()
         blocks: list[dict] = list(self._pending_tool_results)
         self._pending_tool_results = []
@@ -273,7 +276,7 @@ class Brain:
         t0 = time.time()
         buf, spoken, first = "", [], True
         kwargs = dict(model=self.model, max_tokens=self.max_tokens, system=self.turn_system(), messages=self.messages,
-                      tools=self.tools(), thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
+                      tools=[t for t in self.tools() if self.may_dispatch or t["name"] not in TASK_TOOLS], thinking={"type": "disabled"}, extra_body={"output_config": {"effort": "low"}})
         try:
             try:
                 msg = await self._stream(kwargs, buf, spoken, first, t0, on_sentence)
@@ -380,7 +383,7 @@ class Brain:
         """The model said it handed the task over but did not call dispatch_task (Haiku does that now and then):
         nobody would ever get the task. Hand it over ourselves from the owner's last words. Only while nothing was
         dispatched in this call, so later status talk ("waiting for the session") does not dispatch again."""
-        if self.dispatched or any(b.type == "tool_use" for b in msg.content):
+        if not self.may_dispatch or self.dispatched or any(b.type == "tool_use" for b in msg.content):
             return
         said = " ".join(spoken + [b["text"] for b in content if b.get("type") == "text"])
         if not lang.rx("brain.claim_re").search(said):
