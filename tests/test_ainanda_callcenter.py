@@ -154,7 +154,8 @@ class ToolLoop(Base):
         # 2 lookups, a 3rd response that still only reads, then one direct-answer nudge (script runs out: "ok")
         self.assertEqual(len(self.ai.calls), 4)
         last_step = self.ai.calls[2]["messages"][-1]["content"]
-        self.assertTrue(any(b.get("type") == "text" and "last lookup" in b["text"] for b in last_step))
+        self.assertEqual([b["type"] for b in last_step], ["tool_result"])  # web search on: only results may follow
+        self.assertIn("last lookup", last_step[0]["content"][-1]["text"])
         self.assertEqual(self.disc.sent, [(GEN, "ok", None)])
 
     async def test_public_channel_is_refused(self):

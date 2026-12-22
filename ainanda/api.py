@@ -160,7 +160,8 @@ def make_app(svc: "Service", token: str) -> web.Application:
         """For the voice brain in tgcall-serve: the shared persona with the voice layer + knowledge (cached there)."""
         from . import persona
         gender = request.query.get("gender", "male")
-        return web.json_response({"system": persona.system_text("voice", svc.k.static_text(), gender),
+        return web.json_response({"system": persona.system_text("voice", svc.k.static_text(), gender, web=svc.s.web_enabled),
+                                  "web": svc.s.web_enabled, "web_who": svc.s.web_who,
                                   "projects": sorted(svc.s.projects), "default_project": svc.s.tg_project,
                                   "model": svc.s.voice_model})
 
@@ -174,6 +175,23 @@ def make_app(svc: "Service", token: str) -> web.Application:
             "call_id": call if call != "-" else None,
             "state": persona.state_block(hub, projects, call_key=call),
             "where": {p: hub.where(p)["text"] for p in projects}})
+
+    async def h_voice_search(request):
+        """A general question from a call: searched by a separate model call, answered in a sentence or two. The
+        search is dropped when the caller hung up on us (he interrupted, or a speculative turn was thrown away)."""
+        d = await body(request)
+        task = asyncio.create_task(svc.voice_search.ask(need(d, "query"), is_owner=bool(d.get("is_owner", True))))
+        try:
+            while not task.done():
+                await asyncio.wait({task}, timeout=0.2)
+                if request.transport is None or request.transport.is_closing():
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+        if not task.done():
+            return web.json_response({"ok": False, "error": "cancelled"}, status=499)
+        return web.json_response(task.result())
 
     async def h_status(request):
         return web.json_response(svc.status())
@@ -192,6 +210,7 @@ def make_app(svc: "Service", token: str) -> web.Application:
         web.post("/coord/post", h_post), web.post("/coord/react", h_react), web.post("/coord/edit", h_edit),
         web.post("/coord/fetch", h_fetch), web.post("/coord/send", h_send), web.post("/coord/handover", h_handover),
         web.get("/voice/static", h_voice_static), web.get("/voice/state", h_voice_state),
+        web.post("/voice/search", h_voice_search),
         web.get("/status", h_status), web.get("/sessions", h_sessions), web.get("/relays", h_relays),
     ])
     return app

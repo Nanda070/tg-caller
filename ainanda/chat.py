@@ -7,6 +7,7 @@ Code-level guards run before and after the model:
 - ban / ToS / "how risky" questions never reach the model and get no answer (owner's rule 2026-12-18);
 - only the owner can create a task; anyone else's request is relayed as a question/info;
 - long dashes and signatures are removed from the text;
+- web search (web.py) only where allowed; after a page was read in a turn nothing is relayed or read in that turn;
 - a direct mention / reply / DM always gets a real line (one retry when the model stays silent or repeats itself).
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ log = logging.getLogger("ainanda")
 
 from tgcaller import lang
 
-from . import persona
+from . import persona, web
 
 
 def rules() -> str:  # for rewrite()
@@ -72,6 +73,8 @@ class Decision:
     skipped: str = ""              # why the model was not called (ban, budget)
     reply_to: str = ""             # message id the text answers (sweep: picked by the model)
     tools_used: list[str] = field(default_factory=list)
+    searches: int = 0              # web searches run for this answer
+    usd: float = 0.0               # what the answer cost (tokens + searches)
 
 
 class Budget:
@@ -98,6 +101,10 @@ class Budget:
         self._roll()
         return self.data["calls"] < self.cap
 
+    def searches(self) -> int:
+        self._roll()
+        return self.data.get("searches", 0)
+
     def add(self, usage, model: str = "") -> None:
         self._roll()
         self.data["calls"] += 1
@@ -109,6 +116,8 @@ class Budget:
             self.data["output"] += getattr(usage, "output_tokens", 0) or 0
             self.data["cache_read"] += getattr(usage, "cache_read_input_tokens", 0) or 0
             self.data["cache_write"] += getattr(usage, "cache_creation_input_tokens", 0) or 0
+            self.data["searches"] = self.data.get("searches", 0) + web.searches_in(usage)
+            self.data["usd"] = round(self.data.get("usd", 0.0) + web.cost_usd(usage, model), 6)
         try:
             self.file.parent.mkdir(parents=True, exist_ok=True)
             self.file.write_text(json.dumps(self.data), encoding="utf-8")
@@ -161,6 +170,14 @@ class ChatBrain:
         self._client = client
         self.budget = budget or Budget(s.daily_call_cap)
         self.skills = skills  # skills.Skills or None (no read tools)
+        self._web_refused_at = 0.0  # the API refused the web tools (switched off for the account): answer without
+
+    def web_refused(self) -> bool:
+        return time.time() - self._web_refused_at < web.RETRY_REFUSED_S
+
+    def web_refuse(self, e: Exception) -> None:
+        self._web_refused_at = time.time()
+        log.warning("web search is not available for this account, answering without it: %s", str(e)[:200])
 
     @property
     def client(self):
@@ -211,12 +228,18 @@ class ChatBrain:
             tools += tool_defs()
         return tools
 
-    def system(self, dynamic: str) -> list[dict]:
+    def system(self, dynamic: str, searches: int = 0) -> list[dict]:
         static = persona.system_text("chat", self.k.static_text())
         blocks = [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}}]
         if dynamic:
             blocks.append({"type": "text", "text": dynamic})
+        if searches:
+            blocks.append(self._web_block(searches))
         return blocks
+
+    @staticmethod
+    def _web_block(searches: int) -> dict:
+        return {"type": "text", "text": lang.t("persona.web", n=searches)}
 
     @staticmethod
     def render(t: Turn) -> str:
@@ -244,6 +267,12 @@ class ChatBrain:
         try:
             msg = await self.client.messages.create(**{**kwargs, "messages": list(kwargs["messages"])})
         except Exception as e:  # noqa: BLE001
+            has_web = any(web.is_web_tool(x) for x in kwargs.get("tools", []))
+            if has_web and len(kwargs["messages"]) == 1 and web.refused(e):
+                self.web_refuse(e)
+                kwargs["tools"] = [x for x in kwargs["tools"] if not web.is_web_tool(x)]
+                kwargs["system"] = kwargs["system"][:-1]  # persona.web, always the last block
+                return await self._call(kwargs, stats)
             if type(e).__name__ in ("BadRequestError", "UnprocessableEntityError") and (
                     "extra_body" in kwargs or "thinking" in kwargs or "extra_headers" in kwargs):
                 log.warning("chat: %s with model knobs, retrying plain: %s", type(e).__name__, str(e)[:200])
@@ -257,6 +286,8 @@ class ChatBrain:
         u = getattr(msg, "usage", None)
         self.budget.add(u, kwargs["model"])
         stats["calls"] += 1
+        stats["searches"] = stats.get("searches", 0) + web.searches_in(u)
+        stats["usd"] = stats.get("usd", 0.0) + web.cost_usd(u, kwargs["model"])
         for k, a in (("in", "input_tokens"), ("cache_r", "cache_read_input_tokens"),
                      ("cache_w", "cache_creation_input_tokens"), ("out", "output_tokens")):
             stats[k] += (getattr(u, a, 0) or 0) if u is not None else 0
@@ -273,11 +304,21 @@ class ChatBrain:
         for label, block in t.images:
             first += [{"type": "text", "text": lang.t("chat.render.image", label=label)}, block]
         messages: list[dict] = [{"role": "user", "content": first}]
-        kwargs = dict(model=model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text()),
+        searches = 0 if self.web_refused() else web.max_searches(
+            self.s, self.budget, is_owner=t.author_is_owner, is_bot=t.author_is_bot, direct=t.direct, sweep=t.mode == "sweep")
+        kwargs = dict(model=model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text(), searches),
                       messages=messages, tools=self.tools(), **model_params(model, self.s.chat_effort))
+        if searches:
+            kwargs["tools"] += web.tool_defs(self.s, searches)
+            kwargs["max_tokens"] = max(self.s.max_tokens, 4096)  # queries and thinking between searches count too
+            kwargs["timeout"] = web.CHAT_TIMEOUT_S
+            kwargs["tool_choice"] = {"type": "auto"}  # a search first, then say
         stats = {"calls": 0, "in": 0, "cache_r": 0, "cache_w": 0, "out": 0}
         d = Decision()
         steps, nudged = 0, False
+        tainted = False      # text from the web is in the conversation: it must not cause a relay or a lookup
+        held: list[dict] = []  # relays made next to a search that had not run yet
+        resumes, web_nudged = 0, False
         t0 = time.time()
         while True:
             msg = await self._call(kwargs, stats)
@@ -285,10 +326,25 @@ class ChatBrain:
             if getattr(msg, "stop_reason", None) == "refusal":
                 log.warning("chat: refusal (%s)", getattr(getattr(msg, "stop_details", None), "category", "?"))
                 break
-            texts, free, reads, uses = [], [], [], []
+            if web.pending(content) or getattr(msg, "stop_reason", None) == "pause_turn":
+                waiting = resumes < web.MAX_RESUMES
+                resumes += 1
+            else:
+                waiting = False
+            for q in web.queries(content):
+                if web.is_private(q, self.s):
+                    log.warning("chat: a web query looked private, check the prompt")
+            texts, free, reads, uses, blocked = [], [], [], [], []
             for b in content:
                 bt = getattr(b, "type", "")
-                if bt == "text" and b.text.strip():
+                if bt in web.RESULT_TYPES:
+                    tainted = True
+                    if web.error_code(b):
+                        log.info("chat: web tool error: %s", web.error_code(b))
+                elif tainted and bt == "tool_use" and b.name not in ("say", "react", "stay_silent"):
+                    uses.append(b)
+                    blocked.append(b)
+                elif bt == "text" and b.text.strip():
                     free.append(b.text)
                 elif bt == "tool_use":
                     uses.append(b)
@@ -314,13 +370,43 @@ class ChatBrain:
                         d.react = str(inp.get("emoji", "")).strip()[:16]
                     elif b.name not in TERMINAL:
                         reads.append(b)
+            if waiting:
+                # a search is still to run: send the turn back as it is (plus only the client tools' results)
+                d.text, d.react, held, d.relays = "", "", list(d.relays), list(d.relays)
+                messages.append({"role": "assistant", "content": content})
+                results = []
+                for b in uses:
+                    out = lang.t("chat.web_blocked") if b in blocked else lang.t("chat.tool_skipped")
+                    if b.name == "say":
+                        out = lang.t("chat.web_say_early")
+                    elif b.name in TERMINAL and b not in blocked:
+                        out = lang.t("chat.tool_noted")
+                    elif b in reads and steps < self.s.max_tool_steps and self.skills is not None:
+                        d.tools_used.append(b.name)
+                        out = await self.skills.run(b.name, b.input or {}, source=t.source, chat_id=t.chat_id)
+                    results.append({"type": "tool_result", "tool_use_id": b.id,
+                                    "content": out if isinstance(out, list) else out[:12000]})
+                if results:
+                    steps += bool(reads)
+                    messages.append({"role": "user", "content": results})
+                continue
             if free and not uses:
-                texts = free  # no tool call at all: plain text is the reply
+                texts = [web.answer_text(content)] if tainted else free  # no tool call at all: plain text is the reply
+                texts = [x for x in texts if x]
             elif free:
                 log.info("chat: free text dropped, only say is posted: %r", " ".join(free)[:160])
             if getattr(msg, "stop_reason", None) == "max_tokens" and not d.relays:
                 log.warning("chat: reply cut at max_tokens, not posted")
                 texts = []
+            if blocked:
+                log.warning("chat: %s after reading web pages, not run", ", ".join(b.name for b in blocked))
+                if not web_nudged:  # its text may say "passed it on": have it answer again
+                    web_nudged = True
+                    d.text, d.react, d.relays = "", "", list(held)
+                    messages += [{"role": "assistant", "content": content}, {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": b.id, "content": lang.t(
+                            "chat.web_blocked" if b in blocked else "chat.tool_skipped")} for b in uses]}]
+                    continue
             answered = bool(texts or d.relays or d.react) or any(b.name == "stay_silent" for b in uses)
             if texts:
                 d.text = humanize("\n".join(texts))
@@ -336,7 +422,12 @@ class ChatBrain:
                         out = await self.skills.run(b.name, b.input or {}, source=t.source, chat_id=t.chat_id)
                     results.append({"type": "tool_result", "tool_use_id": b.id,
                                     "content": out if isinstance(out, list) else out[:12000]})
-                if steps >= self.s.max_tool_steps:
+                if steps >= self.s.max_tool_steps and searches:
+                    # only tool results may follow: a text block would start a new turn and reset max_uses
+                    c = results[-1]["content"]
+                    results[-1]["content"] = ([{"type": "text", "text": c}] if isinstance(c, str) else list(c)) + [
+                        {"type": "text", "text": lang.t("chat.last_step")}]
+                elif steps >= self.s.max_tool_steps:
                     results.append({"type": "text", "text": lang.t("chat.last_step")})
                 messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
                 continue
@@ -345,13 +436,13 @@ class ChatBrain:
             bare = not any(x.strip() for _, _, x in t.new)
             weak = (t.direct and t.mode == "reply" and not t.author_is_bot and not (d.text or d.relays)
                     and (not d.react or bare))  # a reaction is a fine answer to "ok thanks", not to a question-less tag
-            if (weak or repeat) and not nudged and uses:
+            if (weak or repeat) and not nudged and (uses or (tainted and content)):
                 nudged = True
                 why = lang.t("chat.nudge_repeat" if repeat else "chat.nudge_direct")
                 log.info("chat: %s, asking once more", "repeat" if repeat else "silent on a direct message")
-                d.text, d.react, d.relays = "", "", []
+                d.text, d.react, d.relays = "", "", list(held)
                 results = [{"type": "tool_result", "tool_use_id": b.id, "content": why if b.name in TERMINAL
-                            else lang.t("chat.tool_skipped")} for b in uses]
+                            else lang.t("chat.tool_skipped")} for b in uses] or [{"type": "text", "text": why}]
                 messages += [{"role": "assistant", "content": content}, {"role": "user", "content": results}]
                 continue
             if repeat:
@@ -362,9 +453,10 @@ class ChatBrain:
         if (t.mode == "reply" and t.direct and t.new and not (d.text or d.react or d.relays) and t.source == "discord"
                 and not t.author_is_bot):
             d.react = "👀"  # addressed directly but nothing to say: still show it was seen
-        log.info("chat turn (%s, %s): %d calls, %d tool steps %s, in %d (cache read %d, write %d) out %d, %.1fs",
-                 model, t.mode, stats["calls"], steps, d.tools_used or "", stats["in"], stats["cache_r"],
-                 stats["cache_w"], stats["out"], time.time() - t0)
+        d.searches, d.usd = stats.get("searches", 0), round(stats.get("usd", 0.0), 5)
+        log.info("chat turn (%s, %s): %d calls, %d tool steps %s, %d searches, in %d (cache read %d, write %d) out %d, $%.4f, %.1fs",
+                 model, t.mode, stats["calls"], steps, d.tools_used or "", d.searches, stats["in"], stats["cache_r"],
+                 stats["cache_w"], stats["out"], d.usd, time.time() - t0)
         return d
 
     async def rewrite(self, text: str, context: str) -> str:

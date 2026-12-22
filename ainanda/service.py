@@ -19,6 +19,7 @@ from .engine import Engine, Platform
 from .hub import Hub, Relay
 from .knowledge import Knowledge
 from .skills import Skills
+from .web import VoiceSearch
 
 log = logging.getLogger("ainanda")
 TASK_NAME = "ainanda-serve"
@@ -34,6 +35,7 @@ class Service:
         self.platforms = platforms
         self.skills = Skills(s, self.hub, platforms)
         self.brain = brain or ChatBrain(s, self.k, budget=Budget(s.daily_call_cap), skills=self.skills)
+        self.voice_search = VoiceSearch(s, self.brain)
         self.engine = Engine(s, self.brain, self.hub, platforms)
         for p in platforms.values():
             p.engine = self.engine
@@ -51,6 +53,8 @@ class Service:
         tg = self.platforms.get("telegram")
         return {"ok": True, "uptime_s": round(time.time() - self.started), "model": self.s.chat_model, "voice_model": self.s.voice_model,
                 "usage_today": self.brain.budget.data, "daily_call_cap": self.s.daily_call_cap,
+                "web": {"on": self.s.web_enabled and not self.brain.web_refused(), "who": self.s.web_who,
+                        "searches_today": self.brain.budget.searches(), "per_day": self.s.web_daily},
                 "discord": "discord" in self.platforms, "telegram_connected": bool(getattr(tg, "connected", False)),
                 "sessions": self.hub.sessions(), "open_relays": len(self.hub.open_relays())}
 

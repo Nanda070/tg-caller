@@ -326,6 +326,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_haiku_still_forces_a_tool_call(self):
         self.s.chat_model = "claude-haiku-5-5"
+        self.s.web_enabled = False  # with web search on it is "auto": it may search first
         e = self.engine([("say", "yo")])
         await e.incoming(self.msg("hey"))
         await self.settle()

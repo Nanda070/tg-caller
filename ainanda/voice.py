@@ -10,7 +10,11 @@ seams overridden:
 - `task_text` gives the service "[project] summary", so the `task` event carries the project; ainanda-serve
   turns it into a relay (several from one call are merged into one) and the answer comes back into the call
   (/say) or as a Telegram text after it;
-- `task_result` tells the model next turn where it went.
+- `task_result` tells the model next turn where it went;
+- `web_search` (a lookup tool, see Brain.lookup) asks ainanda-serve to search the web in a call of its own.
+  Why not the API's server tool inside this stream: a speculative turn is thrown away at every pause and would pay for
+  its searches; the pages would sit in the call's history and slow down every later turn; and this brain can start
+  tasks and hang up, so it should not read web pages at all. It gets a two-sentence answer instead.
 If ainanda-serve is not running, each turn uses tgcaller's own prompt and tools (old behaviour).
 """
 from __future__ import annotations
@@ -33,6 +37,7 @@ STATIC_TTL_S = 600
 STATIC_TIMEOUT_S = 8.0   # first build of the knowledge text after an ainanda restart can take a few seconds
 STATIC_RETRY_S = 20.0    # not reachable: do not hammer it (and do not add seconds to every turn), log once per try
 STATE_TIMEOUT_S = 0.35
+SEARCH_TIMEOUT_S = 20.0   # a bit over web.VOICE_TIMEOUT_S: ainanda-serve gives up first and says why
 PROJECT_RE = re.compile(r"^\[([\w.-]+)\]\s*")
 
 
@@ -79,6 +84,23 @@ class AinandaLink:
         except Exception:  # noqa: BLE001
             return None
 
+    async def search(self, query: str, is_owner: bool = True) -> str:
+        """Answer text from ainanda-serve (or why there is none). Cancelling it drops the search there too."""
+        info = self.serve()
+        if info:
+            if self._session is None or self._session.closed:
+                self._session = aiohttp.ClientSession()
+            try:
+                async with self._session.post(f"http://127.0.0.1:{info['port']}/voice/search",
+                                              json={"query": query, "is_owner": is_owner},
+                                              headers={"Authorization": f"Bearer {info['token']}"},
+                                              timeout=aiohttp.ClientTimeout(total=SEARCH_TIMEOUT_S)) as r:
+                    if r.status == 200:
+                        return str((await r.json()).get("text") or lang.t("voice.web_failed"))
+            except Exception as e:  # noqa: BLE001
+                log.warning("web search failed: %s", type(e).__name__)
+        return lang.t("voice.web_failed")
+
     async def context(self, gender: str = "male") -> dict | None:
         """{'system': [blocks], 'projects': [...], 'default_project': p, 'where': {...}} or None (not running)."""
         if self._static is None or self._static.get("_gender") != gender or time.time() - self._static_at > STATIC_TTL_S:
@@ -99,6 +121,7 @@ class AinandaLink:
         if state.get("state"):
             system.append({"type": "text", "text": state["state"]})
         return {"system": system, "projects": self._static.get("projects", []), "model": self._static.get("model", ""),
+                "web": bool(self._static.get("web")), "web_who": self._static.get("web_who", "everyone"),
                 "default_project": self._static.get("default_project", ""), "where": state.get("where", {})}
 
 
@@ -119,6 +142,12 @@ def dispatch_tool(projects: list[str], default: str) -> dict:
     }
 
 
+def search_tool() -> dict:
+    return {"name": "web_search", "description": lang.t("voice.web_desc"),
+            "input_schema": {"type": "object", "properties": {
+                "query": {"type": "string", "description": lang.t("voice.web_query")}}, "required": ["query"]}}
+
+
 def callback_tool() -> dict:
     return {"name": "callback_when_answered", "description": lang.t("voice.cb_desc"),
             "input_schema": {"type": "object", "properties": {}}}
@@ -133,6 +162,8 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
     gender = getattr(cfg, "gender", "male")
 
     class AinandaVoiceBrain(Brain):
+        lookup_tools = ("web_search",)
+
         def __init__(self):
             if shared["client"] is None:
                 shared["client"] = make_client()
@@ -157,7 +188,18 @@ def voice_brain_factory(cfg, link: AinandaLink | None = None, client=None):
         def tools(self) -> list[dict]:
             if not self._ctx:
                 return super().tools()
-            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), callback_tool(), *self.answer_tools(), hangup_tool()]
+            return [dispatch_tool(self._ctx["projects"], self._ctx["default_project"]), callback_tool(),
+                    *([search_tool()] if self._may_search() else []), *self.answer_tools(), hangup_tool()]
+
+        def _may_search(self) -> bool:
+            # in a group call others may be talking: with who = "owner" nobody searches there
+            ctx = self._ctx or {}
+            return bool(ctx.get("web")) and (ctx.get("web_who") != "owner" or self.group_title is None)
+
+        async def lookup(self, name: str, tool_input: dict) -> str:
+            if not self._may_search():
+                return lang.t("voice.web_off")
+            return await link.search(str(tool_input.get("query") or ""), is_owner=self.group_title is None)
 
         def _project(self, tool_input: dict) -> str:
             ctx = self._ctx or {}

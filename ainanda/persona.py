@@ -20,10 +20,12 @@ if TYPE_CHECKING:
 from . import lang_defaults  # noqa: F401  (registers the English defaults)
 
 
-def system_text(layer: str, knowledge_static: str, gender: str = "male") -> str:
+def system_text(layer: str, knowledge_static: str, gender: str = "male", web: bool = False) -> str:
     style = lang.t("persona.voice_style" if layer == "voice" else "persona.chat_style")
     core = lang.t("persona.core", gender=lang.t("persona.gender." + (gender if gender in ("male", "female") else "male")))
     skills = "" if layer == "voice" else "\n\n" + lang.t("persona.chat_skills")
+    if web and layer == "voice":  # in chats persona.web is a block of its own, only in turns that may search
+        skills = "\n\n" + lang.t("persona.web_voice")
     return (f"{core}\n\n{lang.t('persona.relay')}\n\n{style}{skills}\n\n"
             f"{lang.t('persona.knowledge_header')}\n{knowledge_static}")
 
