@@ -88,10 +88,15 @@ class Engine:
         self._ban_noted: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         hub.on_status = self._relay_status
+        for r in hub.open_relays():   # from before a restart: replies to them and the owner's status lines go on
+            self.msg_relay[(r.source, r.message_id)] = r.id
+            if r.is_owner and r.source in ("discord", "telegram"):
+                self.tracks[r.id] = Track(r.id, self.now(), taken=bool(r.acked_by))
 
     # ---------- inbound ----------
     async def incoming(self, m: Msg) -> None:
         p = self.platforms[m.platform]
+        self._handled.append(m.message_id)   # at once: a sweep in the debounce pause must not answer it too
         rid = self.msg_relay.get((m.platform, m.reply_to)) if m.reply_to else None
         r = self.hub.relays.get(rid) if rid else None
         is_owner = m.author_id == self.s.owner_id
@@ -157,7 +162,6 @@ class Engine:
                         direct=any(m.direct for m in batch), chat_id=last.chat_id,
                         said=list(self._said[last.chat_id]),
                         images=[(f"{m.author_name} #{m.message_id}", b) for m in batch for b in m.images])
-            self._handled.extend(m.message_id for m in batch)
             t0 = time.time()
             typing = p.typing(last.chat_id) if self.s.typing else contextlib.nullcontext()
             async with typing:
