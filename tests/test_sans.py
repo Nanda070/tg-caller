@@ -3,7 +3,7 @@ import io
 import json
 import unittest
 
-from sans.cli import Sans, SansError, parse_duration
+from sans.cli import Rest, Sans, SansError, parse_duration
 
 
 class Clock:
@@ -69,6 +69,22 @@ class SansTests(unittest.TestCase):
         body = [b for m, p, b in self.calls if m == "POST"][0]
         self.assertEqual(body["message_reference"]["message_id"], "5")
         self.assertEqual([t["id"] for t in sans.threads(["200000000000000003"])], ["T1"])
+
+    def test_watch_survives_network_loss(self):
+        import urllib.error
+
+        def opener(req, timeout):
+            if "after=" in req.full_url:
+                raise urllib.error.URLError("no route")
+            return io.BytesIO(json.dumps({"type": 0, "guild_id": "G"} if req.full_url.endswith("/C") else []).encode())
+        clock, out = Clock(0), io.StringIO()
+
+        def sleep(s):
+            clock.t += s
+        sans = Sans(Rest("t", opener=opener), "G", out=out, clock=clock, sleep=sleep)
+        self.assertEqual(sans.watch(["C"], every=40, quiet_stop=100), 0)
+        self.assertEqual([json.loads(x)["event"] for x in out.getvalue().splitlines()],
+                         ["watching", "error", "error", "error", "quiet_stop"])
 
     def test_durations(self):
         self.assertEqual((parse_duration("40"), parse_duration("3m"), parse_duration("15m"), parse_duration("1h")),

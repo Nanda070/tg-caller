@@ -106,6 +106,8 @@ class Rest:
                     self.sleep(min(wait, 30) + 0.1)
                     continue
                 raise SansError(f"HTTP {e.code} on {method} {path.split('?')[0]}")
+            except OSError as e:  # URLError, a timeout, a reset: `watch` reports it and goes on
+                raise SansError(f"network: {type(e).__name__} on {method} {path.split('?')[0]}")
         raise SansError("rate limited too long")
 
 
