@@ -1446,8 +1446,19 @@ class Service:
     async def send_message(self, text: str) -> dict:
         if self.target_id is None:
             raise ApiError(503, "service not ready")
-        await self.be.send_text(self.target_id, text)
+        for part in split_message(text):
+            await self.be.send_text(self.target_id, part)
         return {"ok": True}
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Telegram takes 4096 characters in one message: longer texts go in pieces, cut at a line or a word."""
+    out = []
+    while len(text) > limit:
+        cut = max(text.rfind("\n", limit // 2, limit), 0) or max(text.rfind(" ", limit // 2, limit), 0) or limit
+        out.append(text[:cut])
+        text = text[cut:].lstrip()
+    return out + [text] if text else out
 
 
 class ApiError(Exception):

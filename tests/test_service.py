@@ -118,6 +118,13 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/hangup"))[0], 409)
         self.assertEqual((await self.post("/call"))[0], 400)
 
+    async def test_long_message_is_split_not_cut(self):
+        text = "\n".join(f"line {i} of a long report" for i in range(400))
+        self.assertEqual((await self.post("/message", text=text))[0], 200)
+        parts = [x[2] for x in self.be.log if x[0] == "text"]
+        self.assertEqual("\n".join(parts), text)
+        self.assertLessEqual(max(map(len, parts)), 4096)
+
     async def test_incoming_rules(self):
         await self.be.on_incoming(999)  # stranger
         self.assertIn(("decline", 999, False), self.be.log)

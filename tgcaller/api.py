@@ -35,11 +35,11 @@ def make_app(svc: Service, token: str) -> web.Application:
             raise ValueError("JSON object required")
         return d
 
-    def text_of(d: dict) -> str:
+    def text_of(d: dict, limit: int = 2000) -> str:
         t = d.get("text")
         if not isinstance(t, str) or not t.strip():
             raise ValueError("'text' (non-empty string) required")
-        return t[:2000]
+        return t[:limit]
 
     async def h_status(request):
         return web.json_response(svc.status())
@@ -73,7 +73,7 @@ def make_app(svc: Service, token: str) -> web.Application:
         return web.json_response({"ok": True})
 
     async def h_message(request):
-        return web.json_response(await svc.send_message(text_of(await body(request))))
+        return web.json_response(await svc.send_message(text_of(await body(request), 40_000)))
 
     async def h_group_join(request):
         d = await body(request)
