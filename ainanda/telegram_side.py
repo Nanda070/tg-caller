@@ -213,7 +213,8 @@ class TelegramSide:
         (urgent: and a call back that reads it). Returns how it went: said | text | text+call."""
         try:
             st = await self._api("GET", "/status")
-            if st.get("call"):
+            call = st.get("call")
+            if call and not (call.get("group") and call.get("id") != call_id):   # others listen in a group call: text
                 await self._api("POST", "/say", {"text": text[:2000]})
                 return "said"
         except Exception:  # noqa: BLE001
