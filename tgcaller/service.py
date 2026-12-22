@@ -1430,6 +1430,8 @@ class Service:
             c = None
             try:
                 wav, dur = await tts.prepare(text, voice, max(1, repeat))
+                if self.call is not None:  # he called (or a group call began) while the speech was made
+                    return early({"ok": False, "status": "busy", "exit": EXIT_ERROR, "error": "a call is already active"})
                 c = self._new_session(self.target_id, "outgoing", listen=listen)
                 self.call = c
                 if listen:
