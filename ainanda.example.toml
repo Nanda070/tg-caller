@@ -71,7 +71,7 @@ per_answer = 3                # searches in one text answer (a call: at most 2)
 per_day = 100                 # searches per day, chats + calls; past it answers come from the model's own knowledge
 fetch = false                 # also open pages linked in the chat or in the results (more tokens, more untrusted text)
 # city = "Budapest"           # where "near me" is; all three optional
-# country = "US"              # only countries the search supports; others (HU) make every search fail: leave it out
+# country = "US"              # only countries the search supports; with another (HU) the search runs without a location
 # timezone = "Europe/Budapest"
 
 [ainanda.coordinators]
