@@ -40,10 +40,14 @@ class Hub:
         self._ring: deque[dict] = deque(maxlen=ring)
         self._subs: set[asyncio.Queue] = set()
         self._n = 0
+        self._ts = 0.0
 
     def publish(self, type_: str, **data) -> dict:
         self._n += 1
-        ev = {"id": self._n, "type": type_, "ts": time.time(), **data}
+        # every event has its own, growing ts: ainanda-serve tells handled ones by it, and the Windows clock ticks
+        # every 15.6 ms (two tasks of one reply got the same time and the second was lost)
+        self._ts = max(time.time(), self._ts + 1e-6)
+        ev = {"id": self._n, "type": type_, "ts": self._ts, **data}
         self._ring.append(ev)
         for q in list(self._subs):
             q.put_nowait(ev)

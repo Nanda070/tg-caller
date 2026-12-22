@@ -125,6 +125,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("\n".join(parts), text)
         self.assertLessEqual(max(map(len, parts)), 4096)
 
+    async def test_event_times_never_repeat(self):
+        with mock.patch.object(service.time, "time", side_effect=[1797939106.5, 1797939106.5, 1797939100.0]):   # one tick, then set back
+            ts = [json.loads(json.dumps(self.svc.hub.publish("task", summary=s)))["ts"] for s in "abc"]
+        self.assertLess(ts[0], ts[1])
+        self.assertLess(ts[1], ts[2])
+
     async def test_incoming_rules(self):
         await self.be.on_incoming(999)  # stranger
         self.assertIn(("decline", 999, False), self.be.log)
