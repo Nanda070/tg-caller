@@ -114,6 +114,49 @@ class AckedRelays(Base):
         self.assertEqual([e["id"] for e in self.drain(qb)], [mine.id])
 
 
+class ListenerGap(Base):
+    """The listener is restarted every 30 minutes: what is sent in between waits for it."""
+
+    async def test_followup_and_peer_message(self):
+        a, qa = self.listen()
+        r = await self.relay()
+        self.hub.ack([r.id], a.id)
+        self.hub.disconnect(a, qa)
+        await self.hub.followup(r, "and the changelog", "Nanda")
+        self.assertIs(self.hub.send_to_session("other", a.id, "ping"), a)
+        self.clock.t += 20
+        _, qa = self.listen()
+        self.assertEqual([(e["type"], e["text"]) for e in self.drain(qa)], [("followup", "and the changelog"), ("peer", "ping")])
+        self.hub.disconnect(a, qa)
+        self.assertEqual(self.drain(self.listen()[1]), [])   # once
+
+    async def test_followup_to_an_unseen_relay_comes_inside_it(self):
+        a, qa = self.listen()
+        self.hub.disconnect(a, qa)
+        r = await self.relay()
+        await self.hub.followup(r, "and the changelog", "Nanda")
+        (ev,) = self.drain(self.listen()[1])
+        self.assertEqual((ev["id"], [f["text"] for f in ev["followups"]]), (r.id, ["and the changelog"]))
+        self.assertNotIn("changelog", ev["text"])
+
+    async def test_write_to_a_listener_that_has_just_died(self):
+        a, qa = self.listen()
+        self.drain(qa)
+        self.hub.send_to_session("other", a.id, "one")
+        self.hub.send_to_session("other", a.id, "two")
+        self.hub.disconnect(a, qa, qa.get_nowait())
+        self.assertEqual([e["text"] for e in self.drain(self.listen()[1])], ["one", "two"])
+
+    async def test_an_old_request_to_open_a_session_is_dropped(self):
+        a, qa = self.listen()
+        self.hub.disconnect(a, qa)
+        r = self.hub.new_relay(project="my-site", source="discord", chat_id=GEN, message_id="m", author_id=OWNER,
+                               author_name="Nanda", is_owner=True, kind="task", text="x", summary="x")
+        self.hub.request_start("my-site", r, "prompt", "C:/code/my-site")
+        self.clock.t += 700
+        self.assertEqual(self.drain(self.listen()[1]), [])
+
+
 class NothingStuck(Base):
     async def test_failed_rerouting_is_tried_again(self):
         a, qa = self.listen()

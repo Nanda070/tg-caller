@@ -79,7 +79,7 @@ def make_app(svc: "Service", token: str) -> web.Application:
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
         await resp.prepare(request)
         queue = hub.connect(c)
-        n = 0
+        n, ev = 0, None
         try:
             await resp.write(b": connected\n\n")
             while True:
@@ -87,12 +87,13 @@ def make_app(svc: "Service", token: str) -> web.Application:
                     ev = await asyncio.wait_for(queue.get(), timeout=PING_S)
                     n += 1
                     await resp.write(f"id: {n}\nevent: {ev['type']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+                    ev = None
                 except asyncio.TimeoutError:
                     await resp.write(b": ping\n\n")
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
-            hub.disconnect(c, queue)
+            hub.disconnect(c, queue, ev)
         return resp
 
     async def h_hook(request):
