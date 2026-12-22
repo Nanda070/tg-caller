@@ -43,6 +43,19 @@ def image_type(a) -> str:
     return IMAGE_EXT.get(Path(getattr(a, "filename", "") or "").suffix.lower(), "")
 
 
+def sniff_image(data: bytes) -> str:
+    """The type the bytes really have: Discord says image/webp for some PNGs, and the API refuses the whole request."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
 async def image_blocks(attachments) -> list[dict]:
     """The message's pictures as API image blocks (base64), at most IMAGES_PER_MESSAGE, none over the size cap."""
     out = []
@@ -52,10 +65,10 @@ async def image_blocks(attachments) -> list[dict]:
             continue
         try:
             data = await a.read()
-        except (discord.HTTPException, discord.NotFound) as e:
+        except Exception as e:  # noqa: BLE001  (also a dropped connection: the text is still worth an answer)
             log.warning("image %s not read: %s", getattr(a, "filename", "?"), e)
             continue
-        out.append({"type": "image", "source": {"type": "base64", "media_type": mt,
+        out.append({"type": "image", "source": {"type": "base64", "media_type": sniff_image(data) or mt,
                                                 "data": base64.b64encode(data).decode()}})
         if len(out) >= IMAGES_PER_MESSAGE:
             break
