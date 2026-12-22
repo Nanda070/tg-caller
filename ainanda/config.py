@@ -13,6 +13,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from tgcaller.config import rotate_log
+
 from . import lang_defaults  # noqa: F401  (registers the English language defaults)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -173,6 +175,7 @@ def setup_logging(verbose: bool = False) -> logging.Logger:
     log = logging.getLogger("ainanda")
     if not log.handlers:
         log.setLevel(logging.DEBUG)
+        rotate_log(LOG_FILE)
         fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         fh.setLevel(logging.INFO)

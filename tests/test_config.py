@@ -68,5 +68,24 @@ class ConfigTest(unittest.TestCase):
             self.load({**BASE, "SILENCE_S": "abc"})
 
 
+class LogRotation(unittest.TestCase):
+    def test_big_log_is_put_aside_at_start(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from tgcaller import config
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "LOG_MAX_BYTES", 10):
+            f = Path(d) / "x.log"
+            config.rotate_log(f)   # none yet
+            f.write_text("short")
+            config.rotate_log(f)
+            self.assertTrue(f.exists())
+            f.write_text("longer than ten bytes")
+            config.rotate_log(f)
+            self.assertFalse(f.exists())
+            self.assertTrue((Path(d) / "x.log.1").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

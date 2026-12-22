@@ -1417,6 +1417,10 @@ class Service:
                 await asyncio.wait_for(self.send_message("\n\n".join(unsaid)), LEAVE_TIMEOUT_S)
             except Exception as e:  # noqa: BLE001
                 log.warning("unspoken answer not sent: %s", type(e).__name__)
+        try:  # sentences older than an hour (only outgoing calls did this: incoming ones left theirs forever)
+            await asyncio.to_thread(tts.cleanup)
+        except OSError:
+            pass
 
     # ---- outgoing ----
     async def start_call(self, text: str, *, repeat: int = 1, voice: str | None = None, timeout: int = 30,

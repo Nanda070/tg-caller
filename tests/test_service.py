@@ -182,8 +182,10 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_remote_hangup_ends_call(self):
         await self.be.on_incoming(TARGET)
-        self.be.on_left(TARGET)
-        await asyncio.sleep(0.1)
+        with mock.patch.object(tts, "cleanup") as clean:
+            self.be.on_left(TARGET)
+            await asyncio.sleep(0.3)
+        clean.assert_called_once()   # incoming calls clean the old sentence files too
         self.assertIsNone(self.svc.call)
         self.assertNotIn(("leave", TARGET), self.be.log)
 

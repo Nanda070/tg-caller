@@ -92,10 +92,23 @@ def _gender(cfg: "Config") -> str:
 Config.gender = property(_gender)
 
 
+LOG_MAX_BYTES = 10_000_000
+
+
+def rotate_log(path: Path) -> None:
+    """At a start: a big log becomes <name>.1 (the previous .1 goes). Not while running: Windows cannot rename an open file."""
+    try:
+        if path.stat().st_size > LOG_MAX_BYTES:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass  # no log yet, or another process has it open: next time
+
+
 def setup_logging(verbose: bool = False) -> logging.Logger:
     log = logging.getLogger("tgcall")
     if not log.handlers:
         log.setLevel(logging.DEBUG)
+        rotate_log(LOG_FILE)
         fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         fh.setLevel(logging.INFO)
