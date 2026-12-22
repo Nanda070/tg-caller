@@ -65,10 +65,10 @@ def max_searches(s: Settings, budget, *, is_owner: bool, is_bot: bool = False, d
     return max(0, min(s.web_per_answer, s.web_daily - budget.searches()))
 
 
-def tool_defs(s: Settings, uses: int) -> list[dict]:
+def tool_defs(s: Settings, uses: int, location: bool = True) -> list[dict]:
     search: dict = {"type": SEARCH_TYPE, "name": "web_search", "max_uses": uses, "allowed_callers": ["direct"]}
     loc = {k: v for k, v in (("city", s.web_city), ("country", s.web_country), ("timezone", s.web_timezone)) if v}
-    if loc:
+    if loc and location:
         search["user_location"] = {"type": "approximate", **loc}
     tools = [search]
     if s.web_fetch:
@@ -86,6 +86,12 @@ def refused(e: Exception) -> bool:
     """The API rejected the request because of the web tools (switched off for the organization, not supported)."""
     return (type(e).__name__ in ("BadRequestError", "UnprocessableEntityError", "PermissionDeniedError")
             and bool(re.search(r"web[ _](search|fetch)", str(e), re.I)))
+
+
+def location_refused(e: Exception) -> bool:
+    """The search does not know the place in `user_location` ("Country code HU is not supported"): it works without it."""
+    return (type(e).__name__ in ("BadRequestError", "UnprocessableEntityError")
+            and bool(re.search(r"user_location|country|time ?zone", str(e), re.I)))
 
 
 def pending(content: list) -> bool:
@@ -187,7 +193,7 @@ class VoiceSearch:
         messages: list[dict] = [{"role": "user", "content": lang.t("voice.web_question", query=query,
                                                                   now=time.strftime("%d.%m.%Y %H:%M"))}]
         kw: dict = dict(model=model, max_tokens=VOICE_MAX_TOKENS, system=lang.t("voice.web_system"),
-                        tools=tool_defs(self.s, uses)[:1], timeout=VOICE_TIMEOUT_S)
+                        tools=tool_defs(self.s, uses, not self.brain.web_no_location)[:1], timeout=VOICE_TIMEOUT_S)
         if "haiku" in model:
             kw["thinking"] = {"type": "disabled"}
         else:
@@ -195,7 +201,12 @@ class VoiceSearch:
         kw["extra_body"] = {"output_config": {"effort": "low"}}
         n, usd, content = 0, 0.0, []
         for _ in range(MAX_RESUMES):
-            msg = await self.brain.client.messages.create(**kw, messages=list(messages))
+            try:
+                msg = await self.brain.client.messages.create(**kw, messages=list(messages))
+            except Exception as e:  # noqa: BLE001
+                if not self.brain.web_drop_location(e, kw["tools"]):
+                    raise
+                msg = await self.brain.client.messages.create(**kw, messages=list(messages))
             u = getattr(msg, "usage", None)
             self.brain.budget.add(u, model)
             n, usd = n + searches_in(u), usd + cost_usd(u, model)
