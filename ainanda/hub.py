@@ -28,6 +28,8 @@ from .config import Settings, preview
 from .session_info import describe, read_info, transcript_path
 
 log = logging.getLogger("ainanda")
+MISSED_KEEP_S = {"start_session": 600.0}   # how long an event waits for the session's listener; others: a day
+MISSED_MAX = 50
 
 
 @dataclass
@@ -116,6 +118,7 @@ class Hub:
         self.on_status: Callable[[Relay], Awaitable[None]] | None = None
         self.on_no_coordinator: Callable[[str, Relay], Awaitable[None]] | None = None
         self.newly_acked: list[Relay] = []
+        self.missed: dict[str, list[tuple[float, dict]]] = {}   # coordinator id -> events sent while nobody listened
         self.loaded_at = clock()
         self._load()
 
@@ -200,12 +203,25 @@ class Hub:
                 self._push(c, r.event())
                 r.sent = True
         self.flush(c.project)
+        for ts, ev in self.missed.pop(c.id, []):
+            r = self.relays.get(ev.get("relay_id", "")) if ev["type"] == "followup" else None
+            if r and not (r.coord_id == c.id and r.acked):
+                continue   # the relay itself went out again, with this follow-up in it
+            if self.now() - ts < MISSED_KEEP_S.get(ev["type"], 86400.0):
+                q.put_nowait(ev)
         return q
 
-    def disconnect(self, c: Coord, q: asyncio.Queue) -> None:
+    def disconnect(self, c: Coord, q: asyncio.Queue, unsent: dict | None = None) -> None:
+        """unsent: the event whose write failed because the listener was gone."""
         if q in c.queues:
             c.queues.remove(q)
             c.connections -= 1
+            left = [unsent] if unsent else []
+            while not q.empty():
+                left.append(q.get_nowait())
+            if not c.queues:
+                for ev in left:
+                    self._miss(c, ev)
         if c.connections <= 0:
             c.connections = 0
             c.disconnected_at = self.now()
@@ -329,9 +345,16 @@ class Hub:
         self.relays[r.id] = r
         return r
 
+    def _miss(self, c: Coord, ev: dict) -> None:
+        if ev["type"] in ("relay", "hello"):
+            return   # a relay is sent again until it is acknowledged
+        self.missed[c.id] = (self.missed.get(c.id, []) + [(self.now(), ev)])[-MISSED_MAX:]
+
     def _push(self, c: Coord, ev: dict) -> bool:
         for q in list(c.queues):
             q.put_nowait(ev)
+        if not c.queues:
+            self._miss(c, ev)
         return bool(c.queues)
 
     @staticmethod
