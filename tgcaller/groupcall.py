@@ -144,6 +144,7 @@ class SpeakerLog:
     owner: int | None
     keep_s: float = 60.0
     ssrc_user: dict = field(default_factory=dict)
+    listed: bool = False  # this call has a participant list (groups): somebody who is not known as the owner is not him
     _log: deque = field(default_factory=deque)  # (time, ssrc, energy)
 
     def add(self, energy: dict[int, float], now: float | None = None) -> None:
@@ -159,11 +160,11 @@ class SpeakerLog:
         return {s for s, u in self.ssrc_user.items() if u == self.owner}
 
     def speaker(self, t0: float, t1: float) -> str:
-        """"owner" or "other" for the audio between t0 and t1. Without a participant list (conference calls, or it
-        failed to load) everyone is taken for the owner: the bot then simply answers what it hears."""
+        """"owner" or "other" for the audio between t0 and t1. A conference call has no participant list: everyone is
+        taken for the owner there, the bot simply answers what it hears."""
         mine = self.owner_ssrcs
         if not mine:
-            return "owner"
+            return "other" if self.listed else "owner"
         tot: dict[int, float] = {}
         for t, s, e in self._log:
             if t0 - 0.05 <= t <= t1 + 0.05:
