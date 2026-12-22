@@ -405,6 +405,12 @@ class TelegramStream(unittest.IsolatedAsyncioTestCase):
         await t2._stream_once()
         self.assertEqual(self.seen, [])
 
+    async def test_text_written_while_ainanda_was_down_is_answered(self):
+        self.state.write_text(json.dumps({"last_ts": self.now - 400}))
+        self.events = [self.ev(1, "tg_text", age=300, text="release it"), self.ev(2, "latency", age=299)]
+        await self.tg()._stream_once()
+        self.assertEqual([e["type"] for e in self.seen], ["tg_text"])
+
     async def test_no_saved_state_ignores_old_ring(self):
         self.events = [self.ev(1, "task", age=500, call_id="c", summary="old"), self.ev(2, "tg_text", age=5, text="new")]
         t = self.tg()

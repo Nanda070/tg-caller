@@ -26,7 +26,7 @@ log = logging.getLogger("ainanda")
 OWNER_CHAT = "owner"
 STATE_FILE = RUN_DIR / "ainanda_telegram.json"   # {"last_ts": ts of the last tgcall event handled}
 FRESH_S = 120          # no saved state: only events this young count (the ring is old news)
-TASK_MAX_AGE_S = 3600  # saved state: voice tasks missed while we were down are still relayed
+TASK_MAX_AGE_S = 3600  # saved state: the owner's voice tasks and texts missed while we were down still count
 CALL_EVENTS = ("call_started", "call_ended")
 NOT_RUNNING = ("tgcall-serve is not running, so no Telegram texts or calls; the owner starts it with the "
                "\"Calls - on\" shortcut or `uv run tgcall-serve --resident` (it has no autostart)")
@@ -77,7 +77,7 @@ class TelegramSide:
     def _skip(self, ev: dict, first_connect: bool) -> bool:
         """Replay filter. Events are identified by their timestamp (monotonic across a tgcall restart; the ids
         restart at 1 and cannot be compared). Seen ones are skipped; on the first connect after our start only
-        young events count, unless we have a saved position: then missed voice tasks are still relayed."""
+        young events count, unless we have a saved position: then missed voice tasks and texts still count."""
         try:
             ts = float(ev.get("ts", 0))
         except (TypeError, ValueError):
@@ -87,7 +87,7 @@ class TelegramSide:
         if ev.get("type") in CALL_EVENTS:
             return False   # cheap state, replayed in order it ends up right
         age = time.time() - ts
-        if ev.get("type") == "task" and self._had_state:
+        if ev.get("type") in ("task", "tg_text") and self._had_state:
             return age > TASK_MAX_AGE_S
         return first_connect and age > FRESH_S
 
