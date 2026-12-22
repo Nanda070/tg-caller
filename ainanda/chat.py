@@ -325,6 +325,7 @@ class ChatBrain:
             content = _after_fallback(list(msg.content or []))
             if getattr(msg, "stop_reason", None) == "refusal":
                 log.warning("chat: refusal (%s)", getattr(getattr(msg, "stop_details", None), "category", "?"))
+                d.skipped = "refusal"
                 break
             if web.pending(content) or getattr(msg, "stop_reason", None) == "pause_turn":
                 waiting = resumes < web.MAX_RESUMES

@@ -403,6 +403,30 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await e.incoming(self.msg("and the changelog", author=OWNER, name="Nanda", mid="m10", reply_to="out1"))
         self.assertTrue(q.get_nowait()["is_owner"])
 
+    async def test_owners_task_survives_a_failed_model_call(self):
+        e = self.engine()
+        with mock.patch.object(self.ai, "create", side_effect=ConnectionError("network is down")):
+            await e.incoming(self.msg("release 1.3.4", author=OWNER, name="Nanda"))
+            await e.incoming(self.msg("release 1.3.4", mid="m2"))   # not the owner: no task
+            await self.settle()
+        (r,) = self.hub.relays.values()
+        self.assertEqual((r.author_id, r.kind, r.summary), (OWNER, "task", "release 1.3.4"))
+
+    async def test_owners_task_survives_a_refusal(self):
+        e = self.engine()
+        refusal = NS(content=[], usage=None, stop_reason="refusal")
+        with mock.patch.object(self.ai, "create", mock.AsyncMock(return_value=refusal)):
+            await e.incoming(self.msg("release 1.3.4", author=OWNER, name="Nanda"))
+            await self.settle()
+        self.assertEqual([r.summary for r in self.hub.relays.values()], ["release 1.3.4"])
+
+    async def test_relay_survives_a_failed_post(self):
+        e = self.engine([("say", "passed it on"), ("relay", {"project": "my-app", "kind": "task", "summary": "release"})])
+        with mock.patch.object(self.disc, "send", side_effect=OSError("discord is down")):
+            await e.incoming(self.msg("release it", author=OWNER, name="Nanda"))
+            await self.settle()
+        self.assertEqual([r.summary for r in self.hub.relays.values()], ["release"])
+
     async def test_react_only(self):
         e = self.engine([("react", "👍")])
         await e.incoming(self.msg("ok, got it"))
