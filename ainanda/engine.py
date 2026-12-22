@@ -94,8 +94,10 @@ class Engine:
         p = self.platforms[m.platform]
         rid = self.msg_relay.get((m.platform, m.reply_to)) if m.reply_to else None
         r = self.hub.relays.get(rid) if rid else None
-        if r and r.status in ("queued", "assigned"):
-            await self.hub.followup(r, m.text, m.author_name)
+        is_owner = m.author_id == self.s.owner_id
+        if r and r.status in ("queued", "assigned") and (is_owner or not r.is_owner):
+            # someone else's reply under the owner's task is no part of the task: it goes to the brain as a message
+            await self.hub.followup(r, m.text, m.author_name, is_owner=is_owner)
             self.msg_relay[(m.platform, m.message_id)] = r.id
             await _quiet(p.react(m.chat_id, m.message_id, "👀"))
             return

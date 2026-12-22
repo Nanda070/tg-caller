@@ -144,7 +144,7 @@ function describe(ev: any): { content: string; meta: Record<string, string> } | 
   switch (ev.type) {
     case 'relay': {
       const parts = [`${ev.author_name}${ev.is_owner ? ' (owner)' : ''} in ${ev.channel_name || ev.source}:`, ev.text]
-      if (ev.followups?.length) parts.push(...ev.followups.map((f: any) => `${f.author}: ${f.text}`))
+      if (ev.followups?.length) parts.push(...ev.followups.map((f: any) => `${f.author}${f.is_owner ? ' (owner)' : ''}: ${f.text}`))
       parts.push('', `AI Nanda understood (${ev.kind}): ${ev.summary}`)
       return {
         content: parts.join('\n'),
@@ -156,7 +156,7 @@ function describe(ev: any): { content: string; meta: Record<string, string> } | 
       }
     }
     case 'followup':
-      return { content: `${ev.author_name} adds: ${ev.text}`, meta: { event: 'followup', relay_id: ev.relay_id, user: ev.author_name } }
+      return { content: `${ev.author_name}${ev.is_owner ? ' (owner)' : ''} adds: ${ev.text}`, meta: { event: 'followup', relay_id: ev.relay_id, user: ev.author_name, is_owner: String(!!ev.is_owner) } }
     case 'start_session':
       return {
         content: `No session of ${ev.project} is open. Start a NEW Claude Code session in ${ev.path} with this first message, then carry on:\n\n${ev.prompt}`,
