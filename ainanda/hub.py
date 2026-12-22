@@ -18,7 +18,7 @@ import logging
 import os
 import secrets
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -93,9 +93,10 @@ class Relay:
     answers: list = field(default_factory=list)   # what the session answered (newest last)
     urgent: bool = False
     called_back: bool = False   # the owner was already called about this relay (once only)
+    acked_by: str = ""       # Hub._token of the session that confirmed it: when that one comes back it is not told twice
 
     def event(self) -> dict:
-        d = {k: v for k, v in asdict(self).items() if k not in ("status", "coord_id", "sent", "acked")}
+        d = {k: v for k, v in asdict(self).items() if k not in ("status", "coord_id", "sent", "acked", "acked_by")}
         return {"type": "relay", **d}
 
 
@@ -115,6 +116,7 @@ class Hub:
         self.on_status: Callable[[Relay], Awaitable[None]] | None = None
         self.on_no_coordinator: Callable[[str, Relay], Awaitable[None]] | None = None
         self.newly_acked: list[Relay] = []
+        self.loaded_at = clock()
         self._load()
 
     # ---------- persistence (open relays survive a restart) ----------
@@ -122,13 +124,20 @@ class Hub:
         if not self.state_file or not self.state_file.exists():
             return
         try:
-            for d in json.loads(self.state_file.read_text(encoding="utf-8")):
-                r = Relay(**d)
-                if r.status in ("queued", "assigned"):
-                    r.status, r.coord_id, r.sent = "queued", "", False
-                    self.relays[r.id] = r
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
         except Exception as e:  # noqa: BLE001
             log.warning("relay state unreadable: %s", type(e).__name__)
+            return
+        known = {f.name for f in fields(Relay)}
+        for d in data:
+            try:
+                r = Relay(**{k: v for k, v in d.items() if k in known})
+            except (TypeError, AttributeError) as e:
+                log.warning("one saved relay is unreadable: %s", type(e).__name__)
+                continue
+            if r.status in ("queued", "assigned"):
+                r.status, r.coord_id, r.sent, r.acked = "queued", "", False, False
+            self.relays[r.id] = r
 
     def _save(self) -> None:
         if not self.state_file:
@@ -180,6 +189,11 @@ class Hub:
         others = [o for o in self.live(c.project) if o.id != c.id]
         q.put_nowait({"type": "hello", "coord_id": c.id, "project": c.project,
                       "other_sessions": [o.id for o in others]})
+        # what it was already working on before the gap (or our restart) stays with it, without telling it again
+        for r in self.relays.values():
+            if r.status == "queued" and r.acked_by and r.acked_by == self._token(c):
+                self._assign(r, c)
+                log.info("relay %s: %s is back and has it already", r.id, c.id)
         # anything assigned to this session that never reached it, then the project's queue
         for r in self.relays.values():
             if r.status == "assigned" and r.coord_id == c.id and not r.acked:
@@ -320,6 +334,21 @@ class Hub:
             q.put_nowait(ev)
         return bool(c.queues)
 
+    @staticmethod
+    def _token(c: Coord) -> str:
+        """Session + its claude process: after a restart of the app the request is told again."""
+        return f"{c.id}@{c.claude_pid}" if c.claude_pid else ""
+
+    def _assign(self, r: Relay, c: Coord) -> None:
+        """Give the relay to a session (sync part of route/flush)."""
+        had = bool(r.acked_by) and r.acked_by == self._token(c)
+        r.status, r.coord_id, r.acked = "assigned", c.id, had
+        if had:
+            r.sent = True
+        else:
+            r.acked_by = ""
+            r.sent = self._push(c, r.event())
+
     async def route(self, r: Relay, exclude: str = "") -> Coord | None:
         c = self.pick(r.project, exclude=exclude)
         if c is None:
@@ -329,8 +358,7 @@ class Hub:
             if self.on_no_coordinator:
                 await self.on_no_coordinator(r.project, r)
         else:
-            r.status, r.coord_id, r.acked = "assigned", c.id, False
-            r.sent = self._push(c, r.event())
+            self._assign(r, c)
             log.info("relay %s -> %s: %r", r.id, c.id, preview(r.summary))
             self._save()
         if self.on_status:
@@ -338,18 +366,26 @@ class Hub:
         return c
 
     def flush(self, project: str) -> None:
-        """Queued relays of a project go to its active coordinator (sync: called on connect)."""
+        """Queued relays of a project go to its active coordinator (sync: called on connect and on every tick)."""
         c = self.pick(project)
         if not c:
             return
         for r in sorted(self.relays.values(), key=lambda r: r.created):
             if r.status == "queued" and r.project == project:
-                r.status, r.coord_id, r.acked = "assigned", c.id, False
-                r.sent = self._push(c, r.event())
+                if (r.acked_by and r.acked_by.rpartition("@")[0] != c.id
+                        and self.now() - self.loaded_at < self.s.dead_after_s):
+                    continue  # we have just restarted: the session that works on it is about to reconnect
+                self._assign(r, c)
                 log.info("relay %s from queue -> %s", r.id, c.id)
                 if self.on_status:
                     asyncio.get_event_loop().create_task(self.on_status(r))
         self._save()
+
+    def flush_queued(self) -> None:
+        """A session that was skipped as idle may be active again: nothing else would hand it the queue."""
+        for p in {r.project for r in self.relays.values() if r.status == "queued"}:
+            if self.pick(p):
+                self.flush(p)
 
     async def followup(self, r: Relay, text: str, author_name: str) -> None:
         """More words from the person about an open relay: same session, if it is still live."""
@@ -358,7 +394,7 @@ class Hub:
         if r.status == "assigned" and c and self.is_live(c):
             self._push(c, {"type": "followup", "relay_id": r.id, "author_name": author_name, "text": text})
         else:
-            r.text += f"\n{author_name}: {text}"
+            r.acked_by = ""   # new words: whoever takes it must see it again
             await self.route(r)
         self._save()
 
@@ -369,8 +405,12 @@ class Hub:
             if r and (not coord_id or r.coord_id == coord_id):
                 if not r.acked:
                     self.newly_acked.append(r)
+                    c = self.coords.get(r.coord_id)
+                    r.acked_by = self._token(c) if c else ""
                 r.acked = True
                 n += 1
+        if n:
+            self._save()
         return n
 
     def take_acked(self) -> list[Relay]:
@@ -400,9 +440,10 @@ class Hub:
         c = self.find(target)
         if note:
             r.summary += lang.t("hub.handover_note", note=note)
+        r.acked_by = ""
         if c:
-            r.project, r.status, r.coord_id, r.acked = c.project, "assigned", c.id, False
-            r.sent = self._push(c, r.event())
+            r.project = c.project
+            self._assign(r, c)
             self._save()
             return c
         old = r.coord_id
@@ -420,15 +461,25 @@ class Hub:
         return c
 
     def reap(self) -> list[Relay]:
-        """Forget dead coordinators. Their open relays are returned so the caller re-routes them."""
+        """Forget dead coordinators. Their open relays are returned so the caller re-routes them. A session whose
+        transcript still moves only lost its listener: it keeps what it already works on (not what it never got)."""
         now = self.now()
-        orphans = []
-        for cid, c in list(self.coords.items()):
-            if c.connections == 0 and c.disconnected_at is not None and now - c.disconnected_at >= self.s.dead_after_s:
+        dead = {cid: c for cid, c in self.coords.items() if c.connections == 0 and c.disconnected_at is not None
+                and now - c.disconnected_at >= self.s.dead_after_s}
+        busy = {cid for cid, c in dead.items() if now - c.last_active < self.s.working_window_s}
+        orphans, kept = [], set()
+        for r in self.relays.values():
+            if r.status != "assigned":
+                continue
+            if r.coord_id in busy and r.acked:
+                kept.add(r.coord_id)
+            elif r.coord_id in dead or r.coord_id not in self.coords:   # the latter: its re-routing failed before
+                orphans.append(r)
+        for cid, c in dead.items():
+            if cid not in kept:
                 del self.coords[cid]
                 self.by_session.pop(c.session_id, None)
                 log.info("coordinator gone: %s", cid)
-                orphans += [r for r in self.relays.values() if r.status == "assigned" and r.coord_id == cid]
         return orphans
 
     async def voice_relay(self, call_key: str, project: str, summary: str, author_id: str,
