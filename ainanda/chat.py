@@ -170,6 +170,7 @@ class ChatBrain:
         self._client = client
         self.budget = budget or Budget(s.daily_call_cap)
         self.skills = skills  # skills.Skills or None (no read tools)
+        self.web_no_location = False  # the search rejected [ainanda.web] city/country/timezone: search without
         self._web_refused_at = 0.0  # the API refused the web tools (switched off for the account): answer without
 
     def web_refused(self) -> bool:
@@ -178,6 +179,17 @@ class ChatBrain:
     def web_refuse(self, e: Exception) -> None:
         self._web_refused_at = time.time()
         log.warning("web search is not available for this account, answering without it: %s", str(e)[:200])
+
+    def web_drop_location(self, e: Exception, tools: list[dict]) -> bool:
+        """The request failed because of the configured location: take it out of `tools` (True: try again)."""
+        if not web.location_refused(e) or not any("user_location" in x for x in tools):
+            return False
+        if not self.web_no_location:
+            log.warning("web search does not support the location in [ainanda.web], searching without it: %s", str(e)[:200])
+        self.web_no_location = True
+        for x in tools:
+            x.pop("user_location", None)
+        return True
 
     @property
     def client(self):
@@ -267,6 +279,8 @@ class ChatBrain:
         try:
             msg = await self.client.messages.create(**{**kwargs, "messages": list(kwargs["messages"])})
         except Exception as e:  # noqa: BLE001
+            if self.web_drop_location(e, kwargs.get("tools", [])):
+                return await self._call(kwargs, stats)
             has_web = any(web.is_web_tool(x) for x in kwargs.get("tools", []))
             if has_web and len(kwargs["messages"]) == 1 and web.refused(e):
                 self.web_refuse(e)
@@ -309,7 +323,7 @@ class ChatBrain:
         kwargs = dict(model=model, max_tokens=self.s.max_tokens, system=self.system(await self.k.dynamic_text(), searches),
                       messages=messages, tools=self.tools(), **model_params(model, self.s.chat_effort))
         if searches:
-            kwargs["tools"] += web.tool_defs(self.s, searches)
+            kwargs["tools"] += web.tool_defs(self.s, searches, not self.web_no_location)
             kwargs["max_tokens"] = max(self.s.max_tokens, 4096)  # queries and thinking between searches count too
             kwargs["timeout"] = web.CHAT_TIMEOUT_S
             kwargs["tool_choice"] = {"type": "auto"}  # a search first, then say

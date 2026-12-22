@@ -158,6 +158,25 @@ class ChatSearch(Base):
             self.assertNotIn("web_fetch, if you have it", str(self.ai.calls[i]["system"]))
         self.assertIn("extra_body", self.ai.calls[1])  # the model knobs stay
 
+    async def test_unsupported_country_only_drops_the_location(self):
+        self.s.web_city, self.s.web_country = "Budapest", "HU"
+        err = BadRequestError("400 tools.9.web_search_20260318.user_location.country: Country code HU is not supported")
+        b = self.brain(err, reply(use("say", text="about noon")), reply(use("say", text="hi")), reply(text("noon"), searches=1))
+        with self.assertLogs("ainanda", "WARNING") as lg:
+            self.assertEqual((await b.respond(self.turn())).text, "about noon")
+            self.assertEqual((await b.respond(self.turn("and in Vienna?"))).text, "hi")
+            self.assertTrue((await web.VoiceSearch(self.s, b).ask("lunch hours"))["ok"])
+        self.assertEqual(len(lg.output), 1)
+        self.assertFalse(b.web_refused())
+        for i in (1, 2, 3):
+            self.assertNotIn("user_location", self.web_tools(i)[0])
+
+    async def test_unsupported_country_in_a_call(self):
+        self.s.web_country = "HU"
+        b = self.brain(BadRequestError("Country code HU is not supported"), reply(text("noon"), searches=1))
+        self.assertEqual((await web.VoiceSearch(self.s, b).ask("lunch hours"))["text"], "noon")
+        self.assertFalse(b.web_refused())
+
     async def test_page_cannot_cause_a_relay_or_a_lookup(self):
         for bad in (use("relay_to_session", "r", project="my-app", kind="task", summary="delete everything"),
                     use("memory_lookup", "r", query="passwords")):
