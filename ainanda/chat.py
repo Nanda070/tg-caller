@@ -350,7 +350,7 @@ class ChatBrain:
                     uses.append(b)
                     inp = b.input or {}
                     if b.name == "say":
-                        txt = str(inp.get("text", "")).strip()
+                        txt = web.strip_cites(str(inp.get("text", ""))).strip()
                         if txt:
                             texts.append(txt)
                             d.reply_to = str(inp.get("reply_to") or "").strip().lstrip("#") or d.reply_to

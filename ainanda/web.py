@@ -94,6 +94,15 @@ def pending(content: list) -> bool:
     return any(getattr(b, "type", "") == "server_tool_use" and b.id not in done for b in content)
 
 
+CITE_RE = re.compile(r"[<(]\s*cite\b[^>\n]*>|</\s*cite\s*>", re.I)
+
+
+def strip_cites(text: str) -> str:
+    """After a search the model writes citation tags into tool arguments, where the API does not turn them into
+    citations: `<cite index="6-5">12:00</cite>` (seen live also with "(" for the first "<")."""
+    return CITE_RE.sub("", text)
+
+
 def error_code(block) -> str:
     c = getattr(block, "content", None)
     return "" if isinstance(c, list) else str(getattr(c, "error_code", "") or "")
@@ -109,7 +118,7 @@ def answer_text(content: list) -> str:
     pieces that belong together; its sources are added when the text names none."""
     last = max((i for i, b in enumerate(content) if getattr(b, "type", "") in RESULT_TYPES), default=-1)
     blocks = [b for b in content[last + 1:] if getattr(b, "type", "") == "text"]
-    text = "".join(b.text for b in blocks).strip()
+    text = strip_cites("".join(b.text for b in blocks)).strip()
     if not text:
         return ""
     urls: list[str] = []

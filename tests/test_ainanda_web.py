@@ -102,6 +102,10 @@ class ChatSearch(Base):
                              text("."), searches=1))
         self.assertEqual((await b.respond(self.turn())).text, "Lunch is 12-13.\nhttps://www.example.org/a")
 
+    async def test_cite_tags_are_not_posted(self):
+        b = self.brain(reply(search(), result(), use("say", text='At (cite index="6-5">A 12-13</cite>, <cite index="1-2">B (city) 13-14</cite>.')))
+        self.assertEqual((await b.respond(self.turn())).text, "At A 12-13, B (city) 13-14.")
+
     async def test_pause_turn_is_sent_back_unchanged(self):
         paused = reply(search(), result(), search("more", "s2"), stop="pause_turn", searches=1)
         b = self.brain(paused, reply(result("s2"), use("say", text="12-13"), searches=1))
