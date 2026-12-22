@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import os
 import secrets
 from typing import TYPE_CHECKING
@@ -15,6 +16,7 @@ from aiohttp import web
 
 from .config import CHANNEL_SERVE_FILE, SERVE_FILE
 
+log = logging.getLogger("ainanda")
 PING_S = 15.0
 
 if TYPE_CHECKING:
@@ -38,6 +40,12 @@ def make_app(svc: "Service", token: str) -> web.Application:
             return web.json_response({"ok": False, "error": f"bad request: {e}"}, status=400)
         except RuntimeError as e:
             return web.json_response({"ok": False, "error": str(e)}, status=503)
+        except web.HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # aiohttp's own 500 has no reason in it, and its log goes nowhere under pythonw
+            log.exception("API %s %s failed", request.method, request.path)
+            return web.json_response({"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}, status=500)
 
     async def body(request) -> dict:
         try:
