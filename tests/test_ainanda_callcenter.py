@@ -4,6 +4,7 @@ import asyncio
 import datetime as dt
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -467,6 +468,14 @@ class Pictures(Base):
         self.assertEqual(result["type"], "tool_result")
         self.assertEqual(result["content"][0]["type"], "text")
         self.assertEqual(result["content"][1], IMG)
+
+    async def test_media_type_comes_from_the_bytes(self):
+        def att(name, ct, data):
+            return NS(filename=name, content_type=ct, size=10, read=mock.AsyncMock(**data))
+        out = await image_blocks([att("a.webp", "image/webp", {"return_value": b"\x89PNG\r\n\x1a\n..."}),   # live 2026-12-22
+                                  att("b.png", "image/png", {"side_effect": ConnectionError()}),
+                                  att("c.png", "image/png", {"return_value": b"RIFF1234WEBPVP8 "})])
+        self.assertEqual([b["source"]["media_type"] for b in out], ["image/png", "image/webp"])
 
     async def test_view_image_off_when_disabled(self):
         self.s.see_images = False
