@@ -298,6 +298,30 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
         await self.svc.engine.deliver(r, "and one more thing")   # second answer: text only
         self.assertEqual([p for _, p, _ in self.api_calls], ["/status", "/message"])
 
+    async def test_private_answer_is_not_spoken_in_a_group_call(self):
+        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[my-site] what is the revenue"})
+        (r,) = self.svc.hub.relays.values()
+        api = self.tg._api
+
+        async def in_group(method, path, body=None):
+            d = await api(method, path, body)
+            return {"ok": True, "call": {"id": "g7", "group": {"chat": -100}}} if path == "/status" else d
+        self.tg._api = in_group
+        await self.svc.engine.deliver(r, "it is 5")
+        self.assertEqual([p for _, p, _ in self.api_calls], ["/status", "/message"])
+        r.message_id = "g7"   # asked in that very group call: spoken there
+        await self.svc.engine.deliver(r, "it is 5")
+        self.assertEqual(self.api_calls[-1][1], "/say")
+
+    async def test_files_are_refused_not_dropped(self):
+        await self.tg.on_event({"type": "task", "call_id": "c1", "summary": "[my-site] send the log"})
+        (r,) = self.svc.hub.relays.values()
+        with self.assertRaisesRegex(ValueError, "nothing was sent"):
+            await self.svc.engine.deliver(r, "here", files=["a.log"])
+        with self.assertRaisesRegex(ValueError, "nothing was sent"):
+            await self.tg.send("owner", "here", files=["a.log"])
+        self.assertEqual(self.api_calls, [])
+
     async def test_call_back_flag_on_dispatch(self):
         hub = self.svc.hub
         c = hub.register("my-site", "C:/code/my-site", 1, 1)
