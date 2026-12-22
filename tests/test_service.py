@@ -187,6 +187,37 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.svc.call)
         self.assertNotIn(("leave", TARGET), self.be.log)
 
+    async def test_lost_connection_ends_the_call(self):
+        async def hang(uid):
+            await asyncio.sleep(60)
+        with mock.patch.object(service, "LOST_GRACE_S", 0.05), mock.patch.object(service, "LEAVE_TIMEOUT_S", 0.05), \
+                mock.patch.object(self.be, "leave", hang):   # no network: leaving hangs too
+            await self.be.on_incoming(TARGET)
+            self.be.on_lost(TARGET)
+            for _ in range(40):
+                await asyncio.sleep(0.05)
+                if self.svc.call is None:
+                    break
+        self.assertIsNone(self.svc.call)
+        self.assertEqual(self.svc.hub._ring[-1]["reason"], "connection_lost")
+        await self.be.on_incoming(TARGET)   # and the next call is answered
+        self.assertIsNotNone(self.svc.call)
+
+    async def test_backend_reports_a_lost_connection(self):
+        from types import SimpleNamespace as NS
+
+        from tgcaller.backend import PyTgBackend
+
+        async def own(chat_id, info):
+            raise TypeError("discard_call() missing 1 required positional argument: 'is_missed'")   # py-tgcalls
+        calls = NS(_handle_connection_changed=own, _wait_connect={5: None})
+        be, lost = PyTgBackend(self.svc.cfg), []
+        be.on_lost = lost.append
+        be._watch_connection(calls)
+        for uid, state in ((1, "CONNECTED"), (2, "FAILED"), (3, "TIMEOUT"), (5, "FAILED")):
+            await calls._handle_connection_changed(uid, NS(state=NS(name=state)))
+        self.assertEqual(lost, [2, 3])
+
     async def test_outgoing_call(self):
         st, d = await self.post("/call", text="hello", wait=True)
         self.assertEqual((st, d["status"], d["exit"]), (200, "answered", 0))

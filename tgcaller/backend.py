@@ -30,6 +30,7 @@ class Backend:
     on_frame: Callable[[int, bytes], None]
     on_left: Callable[[int], None]
     on_stream_end: Callable[[int], None]
+    on_lost: Callable[[int], None] | None = None  # the audio connection is gone (network), nobody hung up
     on_text: Callable[[int, int, str], Awaitable[None]] | None = None  # (uid, message_id, text): private text in
     on_group: Callable[[GroupEvent], Awaitable[None]] | None = None
     on_group_frames: Callable[[int, list], None] | None = None
@@ -82,6 +83,7 @@ class PyTgBackend(Backend):
         self.app = make_client(self.cfg)
         await self.app.start()
         self.calls = calls = PyTgCalls(self.app)
+        self._watch_connection(calls)
 
         @calls.on_update(filters.stream_end())
         async def _end(_, u: StreamEnded):
@@ -149,6 +151,24 @@ class PyTgBackend(Backend):
                 asyncio.create_task(self.on_text(m.from_user.id, m.id, m.text))
 
         self.app.add_handler(MessageHandler(_text, pf.private & pf.incoming & pf.text))
+
+    def _watch_connection(self, calls) -> None:
+        """py-tgcalls tells its users nothing when the connection of a running call fails, and its own cleanup of a
+        private call dies there (discard_call() without `is_missed`): we would stay "in a call" until a restart."""
+        own = calls._handle_connection_changed
+
+        async def changed(chat_id, info):
+            connecting = chat_id in calls._wait_connect  # still dialling: play() itself fails then
+            try:
+                await own(chat_id, info)
+            except Exception as e:  # noqa: BLE001
+                log.debug("py-tgcalls connection handler: %s", type(e).__name__)
+            state = getattr(info.state, "name", "")
+            if not connecting and state in ("FAILED", "TIMEOUT", "CLOSED") and self.on_lost is not None:
+                log.info("call connection: %s", state.lower())
+                self.on_lost(chat_id)
+
+        calls._handle_connection_changed = changed
 
     async def _safe_incoming(self, uid: int) -> None:
         try:

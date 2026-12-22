@@ -31,6 +31,8 @@ log = logging.getLogger("tgcall")
 FALLBACK_VOICE = "edge:ru-RU-DmitryNeural"
 FILLER_AFTER_S = 6.0
 BUSY_NOTE_COOLDOWN_S = 60.0
+LOST_GRACE_S = 2.0  # a normal hang-up closes the connection too, its own event comes within this
+LEAVE_TIMEOUT_S = 10.0  # leaving needs Telegram: without network it must not keep us "in a call"
 
 
 class Hub:
@@ -221,6 +223,7 @@ class Service:
         backend.on_frame = self._on_frame
         backend.on_left = self._on_left
         backend.on_stream_end = self._on_stream_end
+        backend.on_lost = self._on_lost
         backend.on_text = self._on_text
         backend.on_group = self._on_group
         backend.on_group_frames = self._on_group_frames
@@ -776,6 +779,17 @@ class Service:
         c = self.call
         if c and c.uid == uid and not c.ended.is_set():
             asyncio.get_event_loop().create_task(self._end(c, "call_closed" if c.group else "remote_hangup"))
+
+    def _on_lost(self, uid: int) -> None:
+        c = self.call
+        if not c or c.uid != uid or c.ended.is_set():
+            return
+
+        async def go():
+            await asyncio.sleep(LOST_GRACE_S)
+            await self._end(c, "connection_lost")
+
+        asyncio.get_event_loop().create_task(go())
 
     # ---- group voice chats ----
     def _owner_talking(self, c: Session) -> bool:
@@ -1370,7 +1384,10 @@ class Service:
             if t:
                 t.cancel()
         if reason not in ("remote_hangup", "call_closed", "removed"):
-            await self.be.leave(c.uid)
+            try:
+                await asyncio.wait_for(self.be.leave(c.uid), LEAVE_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                log.warning("leaving the call: no answer from Telegram in %.0fs", LEAVE_TIMEOUT_S)
         for t in c.tasks:
             t.cancel()
         if self.call is c:
