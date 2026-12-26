@@ -60,6 +60,6 @@ group_names = []                   # names others use to address the bot; empty 
 "silero:eugene" = "-20%"           # eugene at +0% speaks ~8 syllables/s (normal 5-6), at -20% ~6.9
 
 # People whose texts to this account are passed on to the owner and to the project's session (never as tasks), and whom
-# a session may write: name = Telegram user id. Everybody else is ignored.
+# a session may write: name = Telegram user id or "@username". Everybody else is ignored.
 [team]
-# alex = 123456789
+# alex = "@alex"

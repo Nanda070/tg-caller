@@ -225,6 +225,7 @@ class Service:
         backend.on_left = self._on_left
         backend.on_stream_end = self._on_stream_end
         backend.on_lost = self._on_lost
+        self.team: dict[str, int] = {}  # config [team], resolved at start
         backend.on_text = self._on_text
         backend.on_media = self._on_media
         backend.on_group = self._on_group
@@ -254,12 +255,23 @@ class Service:
     async def start(self) -> None:
         await self.be.start()
         self.target_id = await self.be.resolve(self.cfg.target)
+        await self._resolve_team()
         asyncio.create_task(self._prewarm())
         if self.resident and not self.busy:
             asyncio.create_task(self._load_stt())
         if self.fast:
             asyncio.create_task(self._warm_brain())
         log.info("service ready (busy=%s)", self.busy)
+
+    async def _resolve_team(self) -> None:
+        """Names of `[team]` -> user ids. One that is not found is left out, the service starts all the same."""
+        for name, who in self.cfg.team.items():
+            try:
+                self.team[name] = who if isinstance(who, int) else await self.be.resolve(str(who).lstrip("@"))
+            except Exception as e:  # noqa: BLE001
+                log.warning("team: %s not found: %s", name, type(e).__name__)
+        if self.cfg.team:
+            log.info("team: %s", ", ".join(self.team) or "nobody")
 
     async def stop(self) -> None:
         if self.call:
@@ -778,7 +790,7 @@ class Service:
             self._team_text(uid, message_id, f"[photo, file or voice message, see Telegram] {caption}".strip())
 
     def _team_text(self, uid: int, message_id: int, text: str) -> None:
-        name = next((n for n, i in self.cfg.team.items() if i == uid), None)
+        name = next((n for n, i in self.team.items() if i == uid), None)
         if name is None:
             return
         log.info("team text from %s: %r", name, preview(text))
@@ -1512,7 +1524,7 @@ class Service:
         """To the owner, or with `to` to one of the team (config `[team]`), nobody else."""
         if self.target_id is None:
             raise ApiError(503, "service not ready")
-        uid = self.cfg.team.get(to) if to else self.target_id
+        uid = self.team.get(to) if to else self.target_id
         if uid is None:
             raise ApiError(404, f"{to} is not in [team] of config.toml")
         for part in split_message(text):

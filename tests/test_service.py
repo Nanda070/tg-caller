@@ -126,7 +126,12 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(max(map(len, parts)), 4096)
 
     async def test_only_the_team_is_passed_on_and_written_to(self):
-        self.svc.cfg.team = {"alex": 77}
+        async def resolve(name):
+            return {"alex_tg": 77}[name]
+        self.be.resolve = resolve
+        self.svc.cfg.team = {"alex": "@alex_tg", "gone": "@gone"}
+        await self.svc._resolve_team()
+        self.assertEqual(self.svc.team, {"alex": 77})
         for uid in (77, 78, TARGET):
             await self.svc._on_text(uid, 1, "hi")
             await self.svc._on_media(uid, 2, "")
