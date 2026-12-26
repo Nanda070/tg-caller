@@ -32,6 +32,7 @@ class Backend:
     on_stream_end: Callable[[int], None]
     on_lost: Callable[[int], None] | None = None  # the audio connection is gone (network), nobody hung up
     on_text: Callable[[int, int, str], Awaitable[None]] | None = None  # (uid, message_id, text): private text in
+    on_media: Callable[[int, int, str], Awaitable[None]] | None = None  # (uid, message_id, caption): photo, file, voice
     on_group: Callable[[GroupEvent], Awaitable[None]] | None = None
     on_group_frames: Callable[[int, list], None] | None = None
     on_participant: Callable[[int, int, str, int], None] | None = None
@@ -147,10 +148,14 @@ class PyTgBackend(Backend):
         from pyrogram.handlers import MessageHandler
 
         async def _text(_, m):
-            if self.on_text is not None and m.from_user is not None and m.text:
+            if self.on_text is None or m.from_user is None:
+                return
+            if m.text:
                 asyncio.create_task(self.on_text(m.from_user.id, m.id, m.text))
+            elif m.media and self.on_media is not None:
+                asyncio.create_task(self.on_media(m.from_user.id, m.id, m.caption or ""))
 
-        self.app.add_handler(MessageHandler(_text, pf.private & pf.incoming & pf.text))
+        self.app.add_handler(MessageHandler(_text, pf.private & pf.incoming))
 
     def _watch_connection(self, calls) -> None:
         """py-tgcalls tells its users nothing when the connection of a running call fails, and its own cleanup of a

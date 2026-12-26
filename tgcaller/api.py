@@ -73,7 +73,8 @@ def make_app(svc: Service, token: str) -> web.Application:
         return web.json_response({"ok": True})
 
     async def h_message(request):
-        return web.json_response(await svc.send_message(text_of(await body(request), 40_000)))
+        d = await body(request)
+        return web.json_response(await svc.send_message(text_of(d, 40_000), str(d.get("to") or "")))
 
     async def h_group_join(request):
         d = await body(request)

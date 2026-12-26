@@ -4,7 +4,7 @@
                                    (relay / followup / peer). Run it under the Monitor tool: each line becomes a
                                    notification. Re-running it (Monitor expired) re-attaches to the same record.
   ainanda reply <relay_id> "<text>" [--style voice] [--progress] [--urgent] [--file PATH]...
-  ainanda post <chat_id|telegram> "<text>" [--reply-to ID] [--file PATH]...
+  ainanda post <chat_id|telegram|telegram:NAME> "<text>" [--reply-to ID] [--file PATH]...
   ainanda react <chat_id> <message_id> <emoji>
   ainanda edit <chat_id> <message_id> "<text>"
   ainanda fetch <chat_id> [--limit N]
@@ -149,6 +149,9 @@ def _event_line(ev: dict) -> dict | None:
     if t == "peer":
         return {"event": "peer", "from": ev.get("from"), "from_project": ev.get("from_project"), "text": ev.get("text"),
                 "answer": f"ainanda send {ev.get('from')} \"...\""}
+    if t == "team":
+        return {"event": "team", "from": ev.get("from"), "via": ev.get("via"), "text": ev.get("text"),
+                "note": ev.get("note"), "answer": f"ainanda post telegram:{ev.get('from')} \"...\""}
     return None
 
 

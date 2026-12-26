@@ -125,6 +125,17 @@ class ServiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("\n".join(parts), text)
         self.assertLessEqual(max(map(len, parts)), 4096)
 
+    async def test_only_the_team_is_passed_on_and_written_to(self):
+        self.svc.cfg.team = {"alex": 77}
+        for uid in (77, 78, TARGET):
+            await self.svc._on_text(uid, 1, "hi")
+            await self.svc._on_media(uid, 2, "")
+        got = [(e["type"], e.get("name"), e["text"][:2]) for e in self.svc.hub._ring if e["type"].endswith("_text")]
+        self.assertEqual(got, [("team_text", "alex", "hi"), ("team_text", "alex", "[p"), ("tg_text", None, "hi")])
+        self.assertEqual((await self.post("/message", text="to alex", to="alex"))[0], 200)
+        self.assertEqual((await self.post("/message", text="to nobody", to="eve"))[0], 404)
+        self.assertEqual([x for x in self.be.log if x[0] == "text"], [("text", 77, "to alex")])
+
     async def test_event_times_never_repeat(self):
         with mock.patch.object(service.time, "time", side_effect=[1797939106.5, 1797939106.5, 1797939100.0]):   # one tick, then set back
             ts = [json.loads(json.dumps(self.svc.hub.publish("task", summary=s)))["ts"] for s in "abc"]

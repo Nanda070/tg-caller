@@ -54,7 +54,7 @@ A coordinator is a Claude Code session on a subscription, usually a desktop-app 
 | Command | What it does |
 |:---|:---|
 | `ainanda reply <relay_id> "<text>" [--style voice] [--progress] [--urgent] [--file PATH]` | answer in the same chat as a reply to the person (Discord / Telegram); `--progress` = interim, the request stays open; `"-"` = text from stdin; `--urgent` also calls back and reads it out |
-| `ainanda post <chat_id\|telegram> "<text>" [--reply-to ID] [--file PATH]` | write as the bot anywhere (except `public_channels`) or to the owner in Telegram |
+| `ainanda post <chat_id\|telegram\|telegram:NAME> "<text>" [--reply-to ID] [--file PATH]` | write as the bot anywhere (except `public_channels`), to the owner in Telegram, or there to one of the team (`[team]` in tgcall's `config.toml`). What they write to the second account goes to the owner and, as a `team` event, to the project's session: information, never a task |
 | `ainanda react <chat_id> <message_id> <emoji>` / `ainanda edit <chat_id> <message_id> "<text>"` | reaction / edit own message |
 | `ainanda fetch <chat_id> [--limit N]` | last messages of a channel |
 | `ainanda sessions` / `ainanda relays` / `ainanda status` | live sessions (which is active per project, `you`), open requests, model usage |

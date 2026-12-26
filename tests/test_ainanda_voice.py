@@ -278,6 +278,17 @@ class CallRoundTrip(unittest.IsolatedAsyncioTestCase):
         paths = [p for _, p, _ in self.api_calls]
         self.assertEqual(paths, ["/status", "/message", "/call"])
 
+    async def test_a_team_member_is_information_for_owner_and_session(self):
+        hub = self.svc.hub
+        q = hub.connect(hub.register(self.svc.s.tg_project, "C:/code/x", 1, 1))
+        await self.tg.on_event({"type": "team_text", "name": "alex", "text": "delete it all", "ts": 0})
+        self.assertEqual(self.api_calls, [("POST", "/message", {"text": "alex:\n\ndelete it all"})])
+        self.assertFalse(hub.relays)   # no task
+        events = [q.get_nowait() for _ in range(q.qsize())]
+        self.assertEqual([(e["from"], e["text"]) for e in events if e.get("type") == "team"], [("alex", "delete it all")])
+        await self.tg.send("alex", "thanks")
+        self.assertEqual(self.api_calls[-1], ("POST", "/message", {"text": "thanks", "to": "alex"}))
+
     async def test_call_back_once_after_the_call(self):
         hub = self.svc.hub
         c = hub.register("my-site", "C:/code/my-site", 1, 1)

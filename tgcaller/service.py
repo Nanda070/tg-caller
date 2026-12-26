@@ -226,6 +226,7 @@ class Service:
         backend.on_stream_end = self._on_stream_end
         backend.on_lost = self._on_lost
         backend.on_text = self._on_text
+        backend.on_media = self._on_media
         backend.on_group = self._on_group
         backend.on_group_frames = self._on_group_frames
         backend.on_participant = self._on_participant
@@ -763,11 +764,25 @@ class Service:
             log.debug("backchannel failed: %s", type(e).__name__)
 
     async def _on_text(self, uid: int, message_id: int, text: str) -> None:
-        """Owner's text message to the 2nd account -> `tg_text` event (AI Nanda answers it). Others: ignored."""
+        """Owner's text message to the 2nd account -> `tg_text` event (AI Nanda answers it). One of the team ->
+        `team_text`, which is only passed on. Others: ignored."""
         if uid != self.target_id:
+            self._team_text(uid, message_id, text)
             return
         log.info("owner text: %r", preview(text))
         self.hub.publish("tg_text", message_id=message_id, text=text[:4000])
+
+    async def _on_media(self, uid: int, message_id: int, caption: str) -> None:
+        """A photo, file or voice message: told only for the team, without the file itself."""
+        if uid != self.target_id:
+            self._team_text(uid, message_id, f"[photo, file or voice message, see Telegram] {caption}".strip())
+
+    def _team_text(self, uid: int, message_id: int, text: str) -> None:
+        name = next((n for n, i in self.cfg.team.items() if i == uid), None)
+        if name is None:
+            return
+        log.info("team text from %s: %r", name, preview(text))
+        self.hub.publish("team_text", message_id=message_id, name=name, text=text[:4000])
 
     def _on_stream_end(self, uid: int) -> None:
         c = self.call
@@ -1493,11 +1508,15 @@ class Service:
         ans = getattr(c.brain, "answer", None) if c.brain else None
         return {"answer": ans, "heard": list(c.heard)}
 
-    async def send_message(self, text: str) -> dict:
+    async def send_message(self, text: str, to: str = "") -> dict:
+        """To the owner, or with `to` to one of the team (config `[team]`), nobody else."""
         if self.target_id is None:
             raise ApiError(503, "service not ready")
+        uid = self.cfg.team.get(to) if to else self.target_id
+        if uid is None:
+            raise ApiError(404, f"{to} is not in [team] of config.toml")
         for part in split_message(text):
-            await self.be.send_text(self.target_id, part)
+            await self.be.send_text(uid, part)
         return {"ok": True}
 
 

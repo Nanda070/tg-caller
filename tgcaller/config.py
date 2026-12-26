@@ -70,6 +70,7 @@ class Config:
     group_calls: bool = True  # join group voice chats the owner starts or invites this account into
     group_chats: list = field(default_factory=list)  # allowlist: chat ids / usernames; empty = any group
     group_idle_s: float = 600.0  # leave a group call after this long with nobody talking
+    team: dict = field(default_factory=dict)  # name -> Telegram user id: their texts are passed on, never as tasks
     group_names: list = field(default_factory=list)  # names others use to address the bot; empty = language pack
 
 
@@ -223,6 +224,7 @@ def load_config(need_api: bool = True) -> Config:
         group_chats=_list(fs, "group_chats"),
         group_idle_s=_num(_pick(fs, "group_idle_s", "600"), "GROUP_IDLE_S"),
         group_names=_list(fs, "group_names"),
+        team={str(k): int(v) for k, v in (fs.get("team") or {}).items()},
         busy_text=os.getenv("BUSY_TEXT", "").strip(),
         busy_notify=os.getenv("BUSY_NOTIFY", "").strip().lower() in ("1", "true", "yes"),
     )

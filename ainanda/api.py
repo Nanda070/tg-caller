@@ -130,7 +130,9 @@ def make_app(svc: "Service", token: str) -> web.Application:
     async def h_post(request):
         d = await body(request)
         chat = need(d, "chat_id")
-        if chat in ("telegram", "owner"):
+        if chat.startswith("telegram:"):   # telegram:<name> of [team] in tgcall's config.toml
+            ids = await svc.platform("telegram").send(chat.split(":", 1)[1], need(d, "text"), files=d.get("files") or None)
+        elif chat in ("telegram", "owner"):
             ids = await svc.platform("telegram").send("owner", need(d, "text"), files=d.get("files") or None)
         else:
             ids = await svc.platform("discord").send(chat, need(d, "text"), reply_to=d.get("reply_to") or None,

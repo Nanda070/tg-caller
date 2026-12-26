@@ -87,7 +87,7 @@ class TelegramSide:
         if ev.get("type") in CALL_EVENTS:
             return False   # cheap state, replayed in order it ends up right
         age = time.time() - ts
-        if ev.get("type") in ("task", "tg_text") and self._had_state:
+        if ev.get("type") in ("task", "tg_text", "team_text") and self._had_state:
             return age > TASK_MAX_AGE_S
         return first_connect and age > FRESH_S
 
@@ -181,6 +181,12 @@ class TelegramSide:
             log.info("telegram <- Nanda: %r", preview(text))
             await self.engine.incoming(Msg("telegram", OWNER_CHAT, str(ev.get("message_id", ev.get("id", ""))),
                                            self.s.owner_id, "Nanda", text))
+        elif t == "team_text":
+            # Somebody of the team, not the owner: told to the owner and to the project's session, never a task.
+            name, text = str(ev.get("name", "?")), str(ev.get("text", "")).strip()
+            log.info("telegram <- %s: %r", name, preview(text))
+            self.engine.hub.team_message(self.s.tg_project, name, text)
+            await self.send(OWNER_CHAT, f"{name}:\n\n{text}")
         elif t == "call_started":
             self.call_id = str(ev.get("call_id", ""))
         elif t == "call_ended":
@@ -205,6 +211,10 @@ class TelegramSide:
     async def send(self, chat_id: str, text: str, reply_to: str | None = None, files: list[str] | None = None) -> list[str]:
         if files:
             raise ValueError("files cannot be sent to Telegram; nothing was sent, repeat it without files")
+        if chat_id != OWNER_CHAT:   # one of the team, by name
+            await self._api("POST", "/message", {"text": text, "to": chat_id})
+            self._n += 1
+            return [f"tg-out-{self._n}"]
         await self._api("POST", "/message", {"text": text})   # tgcall-serve splits a long one
         self._hist.append(f"[{time.strftime('%H:%M')}] AI Nanda: {' '.join(text.split())[:300]}")
         self._n += 1
